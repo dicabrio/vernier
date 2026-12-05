@@ -8,6 +8,7 @@ mod attributes;
 #[cfg(test)]
 mod browser_panels_tests;
 mod checksums;
+mod chrome;
 mod codec;
 mod commands;
 mod comments;
@@ -303,6 +304,7 @@ impl App {
             && self.report.is_none()
             && self.image.is_none()
             && self.toolbox.is_none()
+            && self.tc.win.is_none()
     }
 
     fn action_ready(&self, action: Action) -> bool {
@@ -906,6 +908,12 @@ impl App {
     }
 
     fn shortcuts(&mut self, context: &egui::Context) {
+        if self.panels[self.active].quick.is_some()
+            && context.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.panels[self.active].quick = None;
+            return;
+        }
         if context.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
             if self.dialog.take().is_some() || self.report.take().is_some() {
                 return;
@@ -950,6 +958,7 @@ impl App {
         if !self.panels_unblocked()
             || self.tasks_open
             || self.typing
+            || self.tc.cmd_focused
             || context.input(|i| i.pointer.any_pressed())
         {
             return;
@@ -984,6 +993,9 @@ impl App {
                 self.select_browser_side(self.active);
                 self.start(Job::Preview(path), context.clone());
             }
+            return;
+        }
+        if self.tc_keys(context) {
             return;
         }
         if modifiers.command && context.input_mut(|i| i.consume_key(modifiers, egui::Key::A)) {
@@ -1065,8 +1077,11 @@ impl App {
             }
         }
         self.poll(context);
+        self.tick(context);
+        self.external_drops(context);
         self.pump_queue(context);
         self.shortcuts(context);
+        self.tc_top(context);
         egui::TopBottomPanel::top("toolbar").show(context, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Vernier");
@@ -1110,7 +1125,7 @@ impl App {
                     }
                 });
             });
-            ui.add_enabled_ui(self.panels_unblocked(), |ui| {
+            if self.tc.config.key_buttons { ui.add_enabled_ui(self.panels_unblocked(), |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let selected = !self.panels[self.active].selected_paths().is_empty();
                     for (label, action) in [
@@ -1144,8 +1159,9 @@ impl App {
                         }
                     }
                 });
-            });
+            }); }
         });
+        self.tc_bottom(context);
         egui::TopBottomPanel::bottom("status").show(context, |ui| {
             ui.label(&self.status);
             if ui.button(format!("Taken / geschiedenis · {} in wachtrij", self.queue.len())).clicked() { self.tasks_open = true; }
@@ -1167,11 +1183,14 @@ impl App {
         let mut other_remote_event = None;
         let unblocked = self.panels_unblocked();
         let browser_enabled = unblocked && self.pending.is_none() && self.queue.is_empty();
+        let mut panel_events = vec![];
         egui::CentralPanel::default().show(context, |ui| {
             if self.browser_at(0) && self.browser_at(1) { ui.small("Twee onafhankelijke browsers · Ctrl+Tab wisselt paneel · Escape gaat terug/sluit de actieve browser. Archief/extern → extern via F5: nieuwe doelmap, private (mogelijk ontsleutelde) momentopname en aparte uploadbevestiging. Naar archief: nieuwe kopie naast het buitenste doelarchief, instellingen uit de DOELbrowser. F6 niet ondersteund."); }
             let mut typing = false;
-            ui.columns(2, |columns| {
+            let mut columns = self.pane_uis(ui);
+            {
                 for (index, column) in columns.iter_mut().enumerate() {
+                    if column.max_rect().width() < 40.0 || column.max_rect().height() < 40.0 { continue; }
                     let pane = column.push_id(index, |ui| {
                         if browser_open { ui.small(if index == self.active { "Actief paneel" } else { "Inactief paneel" }); }
                         if index == self.browser_side {
@@ -1191,8 +1210,10 @@ impl App {
                         }
                         ui.add_enabled_ui(unblocked, |ui| {
                             if browser_open { ui.small("F5 gebruikt het actieve paneel: lokaal → extern uploaden, archief/extern → lokaal uitpakken/downloaden. Ctrl+Tab wisselt paneel buiten tekstinvoer; Tab bedient widgets."); }
+                            if self.panels[index].view == panel::View::QuickView { self.show_quick_panel(ui, index); return; }
                             let result = self.panels[index].show(ui, index, &mut self.active, &mut typing);
                             if browser_enabled { view = view.take().or(result.preview.map(|path| (index, path))); }
+                            panel_events.push((index, result.command, result.other, result.drop));
                         });
                     });
                     if browser_open && unblocked && context.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|pos| pane.response.rect.contains(pos))) {
@@ -1201,9 +1222,12 @@ impl App {
                     }
                     if browser_open && unblocked && !context.input(|i| i.pointer.any_pressed()) && let Some(response) = context.memory(|m| m.focused()).and_then(|id| context.read_response(id)) && response.layer_id == pane.response.layer_id && pane.response.rect.contains(response.rect.center()) { self.active = index; }
                 }
-            });
+            }
             self.typing = typing;
         });
+        for (index, command, other, drop) in panel_events {
+            self.panel_events(index, command, other, drop, context);
+        }
         if let Some((side, path)) = view {
             self.select_browser_side(side);
             self.start(Job::Preview(path), context.clone());
@@ -1218,6 +1242,7 @@ impl App {
         );
         self.show_tools(context, None, None);
         self.show_tasks(context);
+        self.tc_windows(context);
         let event = self
             .editor
             .as_mut()
@@ -1234,6 +1259,7 @@ impl App {
             }
             None => {}
         }
+        let mut reencode = false;
         if let Some(preview) = &mut self.preview {
             let mut open = true;
             egui::Window::new("Tekstviewer — alleen-lezen")
@@ -1245,17 +1271,50 @@ impl App {
                     ui.small(
                         "Alleen-lezen · tekst/hex · geen uitvoering, geen wijzigingen · Esc sluit",
                     );
+                    let mut find = false;
+                    ui.horizontal(|ui| {
+                        ui.label("Zoeken:");
+                        let r = ui.text_edit_singleline(&mut self.tc.viewer_find);
+                        find = ui.button("Volgende").clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                        egui::ComboBox::from_id_salt("viewer-encoding")
+                            .selected_text(self.tc.viewer_encoding.map_or("Automatisch", encoding::label))
+                            .show_ui(ui, |ui| {
+                                reencode |= ui.selectable_value(&mut self.tc.viewer_encoding, None, "Automatisch").clicked();
+                                for e in encoding::ALL {
+                                    reencode |= ui.selectable_value(&mut self.tc.viewer_encoding, Some(*e), encoding::label(*e)).clicked();
+                                }
+                            });
+                    });
                     egui::ScrollArea::both().show(ui, |ui| {
-                        ui.add(
-                            egui::TextEdit::multiline(&mut preview.text.as_str())
-                                .code_editor()
-                                .desired_width(f32::INFINITY),
-                        );
+                        let id = egui::Id::new("viewer-text");
+                        let output = egui::TextEdit::multiline(&mut preview.text.as_str())
+                            .id(id)
+                            .code_editor()
+                            .desired_width(f32::INFINITY)
+                            .show(ui);
+                        if find {
+                            let from = output.cursor_range.map_or(0, |r| r.primary.index.max(r.secondary.index));
+                            match App::viewer_find(&preview.text, &self.tc.viewer_find, from) {
+                                Some((start, end)) => {
+                                    let mut state = output.state;
+                                    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(start), egui::text::CCursor::new(end))));
+                                    state.store(ui.ctx(), id);
+                                    output.response.request_focus();
+                                    let row = preview.text.chars().take(start).filter(|c| *c == '\n').count() as f32;
+                                    let y = output.galley_pos.y + row * ui.text_style_height(&egui::TextStyle::Monospace);
+                                    ui.scroll_to_rect(egui::Rect::from_min_size(egui::pos2(output.galley_pos.x, y), egui::vec2(10.0, 20.0)), Some(egui::Align::Center));
+                                }
+                                None => self.status = "Niet gevonden".into(),
+                            }
+                        }
                     });
                 });
             if !open {
                 self.preview = None;
             }
+        }
+        if reencode {
+            self.reencode_preview();
         }
     }
 
@@ -2233,7 +2292,7 @@ mod tests {
                     .iter()
                     .find_map(|shape| match &shape.shape {
                         egui::epaint::Shape::Text(text)
-                            if text.galley.text() == "[Map]  subdir" =>
+                            if text.galley.text().ends_with("subdir") =>
                         {
                             Some(text.pos + text.galley.size() * 0.5)
                         }

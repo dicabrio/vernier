@@ -634,18 +634,6 @@ impl Toolbox {
             regex: self.rename_regex,
         }
     }
-    pub fn page_name(&self) -> &'static str {
-        match self.page {
-            Page::Search => "search",
-            Page::Compare => "compare",
-            Page::Rename => "rename",
-            Page::Archive => "archive",
-            Page::Checksums => "checksums",
-            Page::Resume => "resume",
-            Page::Network => "network",
-            Page::Plugins => "plugins",
-        }
-    }
     /// Select a saved connection profile by name (FTPOPEN) and prepare a browse action.
     pub fn select_profile(&mut self, name: &str) -> bool {
         let Some(index) = self.connections.iter().position(|c| c.name.eq_ignore_ascii_case(name)) else {

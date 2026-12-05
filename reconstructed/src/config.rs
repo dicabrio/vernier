@@ -40,16 +40,22 @@ impl Column {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 pub struct ColumnSet {
     pub name: String,
     pub columns: Vec<Column>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 pub struct ColorRule {
     pub mask: String,
     pub color: [u8; 3],
+}
+
+impl Default for ViewMode {
+    fn default() -> Self {
+        Self { name: String::new(), columns: usize::MAX, colors: true, icons: true, auto_path: String::new() }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -72,7 +78,7 @@ pub struct Button {
     pub params: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 pub struct Hotkey {
     pub key: String,
     pub command: String,

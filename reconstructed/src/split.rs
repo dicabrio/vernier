@@ -26,6 +26,29 @@ pub fn preset_sizes() -> &'static [(&'static str, u64)] {
     ]
 }
 
+/// A preset label, or a number with optional unit (K/M/G, with or without B/iB; all binary).
+pub fn parse_size(text: &str) -> io::Result<u64> {
+    let text = text.trim();
+    if let Some((_, bytes)) = preset_sizes().iter().find(|(label, _)| *label == text) {
+        return Ok(*bytes);
+    }
+    let split = text.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',')).unwrap_or(text.len());
+    let (number, unit) = text.split_at(split);
+    let number: f64 = number.replace(',', ".").parse().map_err(|_| io::Error::other("Ongeldige grootte"))?;
+    let factor = match unit.trim().to_ascii_lowercase().trim_end_matches('b').trim_end_matches('i') {
+        "" => 1u64,
+        "k" => 1 << 10,
+        "m" => 1 << 20,
+        "g" => 1 << 30,
+        _ => return Err(io::Error::other("Eenheid moet B, KiB, MiB of GiB zijn")),
+    };
+    let bytes = (number * factor as f64) as u64;
+    if bytes == 0 {
+        return Err(io::Error::other("Deelgrootte moet groter dan 0 zijn"));
+    }
+    Ok(bytes)
+}
+
 /// Opens a regular file without following a final symlink.
 pub(crate) fn open_regular(path: &Path) -> io::Result<(fs::File, fs::Metadata)> {
     let file = fs::OpenOptions::new()
@@ -353,6 +376,14 @@ pub fn combine(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizes_parse() {
+        assert_eq!(parse_size("100 MiB").unwrap(), 100 << 20);
+        assert_eq!(parse_size("1,5k").unwrap(), 1536);
+        assert_eq!(parse_size("4,7 GB (dvd)").unwrap(), 4_700_000_000);
+        assert!(parse_size("0").is_err() && parse_size("5 parsecs").is_err());
+    }
 
     fn data(len: usize) -> Vec<u8> {
         (0..len).map(|i| (i * 31 % 251) as u8).collect()

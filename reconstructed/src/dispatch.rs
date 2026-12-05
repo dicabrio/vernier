@@ -54,7 +54,8 @@ pub enum Input {
     OpenTabs,
     SaveSearchName,
     LoadList(usize),
-    Wait,
+    SaveRenameName,
+    SaveSyncName,
 }
 
 #[derive(Default, Clone)]
@@ -97,9 +98,12 @@ pub struct State {
     pub trees: [crate::tree::DirTree; 2],
     pub view_list: Vec<PathBuf>,
     pub palette: Option<String>,
-    pub archive_encoding: crate::encoding::Encoding,
     pub hotkeys: Vec<(egui::Modifiers, egui::Key, String)>,
     pub waiting: Vec<(Instant, String)>,
+    pub cmd_focused: bool,
+    pub browser_key: String,
+    pub viewer_find: String,
+    pub viewer_encoding: Option<crate::encoding::Encoding>,
 }
 
 impl Default for State {
@@ -125,9 +129,12 @@ impl Default for State {
             trees: Default::default(),
             view_list: vec![],
             palette: None,
-            archive_encoding: crate::encoding::Encoding::Utf8,
             hotkeys: vec![],
             waiting: vec![],
+            cmd_focused: false,
+            browser_key: String::new(),
+            viewer_find: String::new(),
+            viewer_encoding: None,
         }
     }
 }
@@ -327,7 +334,7 @@ impl App {
         }
     }
 
-    fn select_with_mask(&mut self, side: usize, mark: bool, what: What, spec: &str) {
+    pub fn select_with_mask(&mut self, side: usize, mark: bool, what: What, spec: &str) {
         let mask = match Mask::new(spec) {
             Ok(mask) => mask,
             Err(e) => {
@@ -550,12 +557,15 @@ impl App {
                 self.config_changed();
             }
             SideOp::TabsList => {
-                let items = panel
+                let items: Vec<(String, MenuAction)> = panel
                     .tabs()
                     .iter()
                     .enumerate()
                     .map(|(i, t)| (format!("{}  —  {}", t.title(), t.path.display()), MenuAction::Run(format!("cm_{}ActivateTab{}", if side == 0 { "Left" } else { "Right" }, i + 1))))
                     .collect();
+                let mut items = items;
+                items.push(("Tabs opslaan…".into(), MenuAction::Run("SAVETABS".into())));
+                items.push(("Tabs laden…".into(), MenuAction::Run("OPENTABS".into())));
                 self.menu("Tabs", items);
             }
         }
@@ -1228,7 +1238,12 @@ impl App {
                 panel.quick = Some(String::new());
                 panel.quick_filter = filter.unwrap_or(self.tc.config.quick_filter);
             }
-            Op::RereadSource => self.panels[a].reload_keep(),
+            Op::RereadSource => {
+                self.panels[a].reload_keep();
+                for tree in &mut self.tc.trees {
+                    tree.refresh();
+                }
+            }
             Op::ShowOnlySelected => {
                 let panel = &mut self.panels[a];
                 panel.only_selected = !panel.only_selected;
@@ -1457,6 +1472,22 @@ impl App {
                 let line = expand(arg, cursor.as_deref(), &self.panels[a].directory.clone(), None);
                 self.run_line(&line, context);
             }
+            "SAVETABS" => {
+                let file = self.panels[a].directory.join("tabs.tab").display().to_string();
+                self.input("Tabs opslaan", "Bestand (.tab, Total Commander-formaat):", file, Input::SaveTabs);
+            }
+            "OPENTABS" => {
+                let file = self.panels[a].directory.join("tabs.tab").display().to_string();
+                self.input("Tabs laden", "Bestand (.tab):", file, Input::OpenTabs);
+            }
+            "LOADLIST" => {
+                let file = self.panels[a].directory.join("lijst.txt").display().to_string();
+                self.input("Lijst als paneel laden", "Bestand met één absoluut pad per regel:", file, Input::LoadList(a));
+            }
+            "SAVESEARCH" | "SAVERENAME" if self.toolbox.is_none() => self.status = "Open eerst de zoek-/hernoemfunctie (Alt+F7 / Ctrl+M)".into(),
+            "SAVESEARCH" => self.input("Zoekopdracht opslaan", "Naam (LOADSEARCH naam):", String::new(), Input::SaveSearchName),
+            "SAVERENAME" => self.input("Hernoeming opslaan", "Naam (MULTIRENAME naam):", String::new(), Input::SaveRenameName),
+            "SAVESYNC" => self.input("Synchronisatie opslaan", "Naam voor huidige linker/rechter map (SYNCOPEN naam):", String::new(), Input::SaveSyncName),
             "HOTLISTADD" => {
                 let dir = self.panels[a].directory.clone();
                 if !self.favorites.contains(&dir) {
@@ -1831,7 +1862,20 @@ impl App {
                 let title = path.display().to_string();
                 self.sys(SysJob::ReadText(path, Purpose::LoadList(side, title)), context);
             }
-            Input::Wait => {}
+            Input::SaveRenameName => {
+                if let Some(t) = &self.toolbox {
+                    let rename = t.stored_rename(&value);
+                    self.tc.config.renames.retain(|r| r.name != value);
+                    self.tc.config.renames.push(rename);
+                    self.config_changed();
+                }
+            }
+            Input::SaveSyncName => {
+                let sync = crate::config::StoredSync { name: value.clone(), left: self.panels[0].directory.clone(), right: self.panels[1].directory.clone() };
+                self.tc.config.syncs.retain(|s| s.name != value);
+                self.tc.config.syncs.push(sync);
+                self.config_changed();
+            }
         }
     }
 
@@ -1915,6 +1959,8 @@ impl App {
                 hotkeys.push((m, k, command.to_string()));
             }
         }
+        // egui ignores unrequested Shift/Alt when matching, so try the most specific chords first.
+        hotkeys.sort_by_key(|(m, _, _)| std::cmp::Reverse(m.shift as u8 + m.alt as u8 + m.ctrl as u8 + m.command as u8));
         self.tc.hotkeys = hotkeys;
         let context_items = self.context_items();
         for (side, panel) in self.panels.iter_mut().enumerate() {

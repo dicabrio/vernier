@@ -1313,12 +1313,6 @@ impl Panel {
             self.descending = false;
         }
     }
-    pub fn sort(&self) -> (Sort, bool) {
-        (self.sort, self.descending)
-    }
-    pub fn set_sort_exact(&mut self, sort: Sort) {
-        self.sort = sort;
-    }
     pub fn reverse_order(&mut self) {
         self.descending = !self.descending;
     }
@@ -1542,14 +1536,6 @@ impl Panel {
         }
     }
 
-    pub fn set_cursor_path(&mut self, path: &Path) {
-        if let Some(index) = self.entries.iter().position(|e| e.path == path) {
-            self.selected = Some(index);
-            self.scroll_to_selection = true;
-        } else {
-            self.restore_cursor = Some(path.to_path_buf());
-        }
-    }
 
     /// Quick search: jump to the next entry whose name starts with (or contains) the typed text.
     pub fn quick_search(&mut self, text: &str, from_next: bool, backwards: bool) -> bool {
@@ -1596,10 +1582,6 @@ impl Panel {
         } else {
             None
         }
-    }
-
-    pub fn location_mut(&mut self) -> &mut String {
-        &mut self.location
     }
 
     pub fn status_line(&self) -> String {
