@@ -121,10 +121,22 @@ pub(crate) fn checksum_file(file: fs::File, control: &Control) -> io::Result<Str
 }
 
 pub(crate) fn checksum_file_bounded(
-    mut file: fs::File,
+    file: fs::File,
     control: &Control,
     limit: u64,
 ) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    read_checked(file, control, limit, |bytes| hash.update(bytes))?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+/// Streams a regular file into `update`, rejecting files that change while being read.
+pub(crate) fn read_checked(
+    mut file: fs::File,
+    control: &Control,
+    limit: u64,
+    mut update: impl FnMut(&[u8]),
+) -> io::Result<()> {
     control.check()?;
     let before = file.metadata()?;
     if before.len() > limit {
@@ -134,7 +146,6 @@ pub(crate) fn checksum_file_bounded(
         return Err(error("Checksum vereist een gewoon bestand"));
     }
     let mut input = (&mut file).take(before.len().saturating_add(1));
-    let mut hash = Sha256::new();
     let mut buf = vec![0; 256 * 1024];
     let mut bytes = 0;
     loop {
@@ -143,7 +154,7 @@ pub(crate) fn checksum_file_bounded(
         if n == 0 {
             break;
         }
-        hash.update(&buf[..n]);
+        update(&buf[..n]);
         bytes += n as u64;
         control.bytes.fetch_add(n as u64, Ordering::Relaxed);
     }
@@ -154,7 +165,7 @@ pub(crate) fn checksum_file_bounded(
         ));
     }
     control.items.fetch_add(1, Ordering::Relaxed);
-    Ok(format!("{:x}", hash.finalize()))
+    Ok(())
 }
 
 pub(crate) fn metadata(source: &Path, destination: &Path) -> io::Result<()> {
