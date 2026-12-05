@@ -466,7 +466,14 @@ pub fn verify_any(list: &Path, c: &Control) -> io::Result<String> {
         Path::new(list.file_name().ok_or_else(|| error("Geen lijstnaam"))?),
     )?;
     let mut text = String::new();
-    file.take(LIMIT as u64 + 1).read_to_string(&mut text)?;
+    file.take(LIMIT as u64 + 1)
+        .read_to_string(&mut text)
+        .map_err(|e| match e.kind() {
+            io::ErrorKind::InvalidData => {
+                error("Checksumlijst is geen UTF-8; ANSI-lijsten worden niet ondersteund")
+            }
+            _ => e,
+        })?;
     let algorithm = detect(list, &text)?;
     let entries = parse(&text, algorithm)?;
     let (mut good, mut changed, mut missing, mut unreadable) = (0, 0, 0, 0);
