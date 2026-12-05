@@ -4,20 +4,20 @@ mod archive_move;
 mod archive_relay;
 mod archive_save;
 mod archive_writeback;
-#[allow(dead_code)] // API wired into the UI separately
 mod attributes;
 #[cfg(test)]
 mod browser_panels_tests;
 mod checksums;
+mod codec;
+mod commands;
 mod comments;
 mod config;
 mod editor;
-#[allow(dead_code)] // API wired into the UI separately
 mod encoding;
 mod files;
-mod mask;
 #[cfg(test)]
 mod ftp_test;
+mod mask;
 mod operations;
 mod panel;
 mod rar_archive;
@@ -33,7 +33,9 @@ mod search;
 mod settings;
 mod seven_archive;
 mod sftp;
+mod split;
 mod sync;
+mod system;
 mod tar_archive;
 mod toolbox;
 mod tools;

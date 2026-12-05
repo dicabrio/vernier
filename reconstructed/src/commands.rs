@@ -410,10 +410,10 @@ pub fn parse(name: &str) -> Option<Op> {
     let lower = name.trim().to_ascii_lowercase();
     let base = lower.strip_prefix("cm_").unwrap_or(&lower);
     for (prefix, side) in [
-        ("src", Side::Source),
-        ("trg", Side::Target),
-        ("left", Side::Left),
-        ("right", Side::Right),
+        ("src", self::Side::Source),
+        ("trg", self::Side::Target),
+        ("left", self::Side::Left),
+        ("right", self::Side::Right),
     ] {
         if let Some(rest) = base.strip_prefix(prefix)
             && let Some(op) = side_op(rest)
@@ -503,10 +503,10 @@ pub fn parse(name: &str) -> Option<Op> {
         "focustrg" => Focus(self::Focus::Target),
         "focuscmdline" => Focus(self::Focus::CmdLine),
         "focusbuttonbar" | "focusbuttonbarvertical" => Focus(self::Focus::ButtonBar),
-        "focuslefttree" => Focus(self::Focus::Tree(Side::Left)),
-        "focusrighttree" => Focus(self::Focus::Tree(Side::Right)),
-        "focussrctree" => Focus(self::Focus::Tree(Side::Source)),
-        "focustrgtree" => Focus(self::Focus::Tree(Side::Target)),
+        "focuslefttree" => Focus(self::Focus::Tree(self::Side::Left)),
+        "focusrighttree" => Focus(self::Focus::Tree(self::Side::Right)),
+        "focussrctree" => Focus(self::Focus::Tree(self::Side::Source)),
+        "focustrgtree" => Focus(self::Focus::Tree(self::Side::Target)),
         "focusmainmenu" => Focus(self::Focus::MainMenu),
         "countdircontent" => CountDirContent,
         "unloadplugins" => UnloadPlugins,
@@ -569,8 +569,8 @@ pub fn parse(name: &str) -> Option<Op> {
         "copyfullnamestoclip" => CopyNames(Names::Full),
         "copynetnamestoclip" => CopyNames(Names::Net),
         "copypathoffilestoclip" => CopyNames(Names::PathOnly),
-        "copysrcpathtoclip" => CopyPathOf(Side::Source),
-        "copytrgpathtoclip" => CopyPathOf(Side::Target),
+        "copysrcpathtoclip" => CopyPathOf(self::Side::Source),
+        "copytrgpathtoclip" => CopyPathOf(self::Side::Target),
         "copyfiledetailstoclip" => CopyDetails { header: false, names: Names::Name },
         "copyfpfiledetailstoclip" => CopyDetails { header: false, names: Names::Full },
         "copynetfiledetailstoclip" => CopyDetails { header: false, names: Names::Net },
@@ -602,8 +602,8 @@ pub fn parse(name: &str) -> Option<Op> {
         "openprinters" => Open(Special::Printers),
         "openrecycled" => Open(Special::Trash),
         "cdtree" => CdTree,
-        "transferleft" => TransferDir(Side::Left),
-        "transferright" => TransferDir(Side::Right),
+        "transferleft" => TransferDir(self::Side::Left),
+        "transferright" => TransferDir(self::Side::Right),
         "editpath" => EditPath,
         "gotofirstentry" => GoTo("first"),
         "gotofirstfile" => GoTo("first_file"),
