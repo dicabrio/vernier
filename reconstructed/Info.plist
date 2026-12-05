@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>Vernier</string>
+    <key>CFBundleDisplayName</key><string>Vernier</string>
+    <key>CFBundleIdentifier</key><string>local.vernier.app</string>
+    <key>CFBundleExecutable</key><string>Vernier</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.41.0</string>
+    <key>CFBundleVersion</key><string>41</string>
+    <key>LSMinimumSystemVersion</key><string>12.0</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSDocumentsFolderUsageDescription</key><string>Toon en beheer bestanden in de door jou gekozen documentenmap.</string>
+    <key>NSDesktopFolderUsageDescription</key><string>Toon en beheer bestanden op je bureaublad.</string>
+    <key>NSDownloadsFolderUsageDescription</key><string>Toon en beheer bestanden in Downloads.</string>
+</dict>
+</plist>

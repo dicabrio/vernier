@@ -1,0 +1,28 @@
+[package]
+name = "vernier"
+version = "0.41.0"
+edition = "2024"
+rust-version = "1.93"
+description = "Independent two-pane macOS file manager"
+license = "MIT"
+
+[dependencies]
+eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "accesskit"] }
+tempfile = "3"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+zip = { version = "4.6.1", default-features = false, features = ["aes-crypto", "deflate-flate2-zlib-rs"] }
+trash = { version = "5.2", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+regex = "1"
+tar = { version = "0.4", default-features = false }
+flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
+zeroize = { version = "1", features = ["alloc"] }
+sevenz-rust2 = { version = "0.25.0", default-features = false, features = ["compress"] }
+crc32fast = "1"
+
+[profile.release]
+strip = true
+
