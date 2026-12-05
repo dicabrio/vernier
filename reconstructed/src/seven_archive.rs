@@ -15,6 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 const INPUT: u64 = 32 * 1024 * 1024;
+/// Reading: a private snapshot file, not memory, so large 7z archives open too.
+const READ_INPUT: u64 = 4 * 1024 * 1024 * 1024;
 const TOTAL: u64 = 4 * 1024 * 1024 * 1024;
 const MEMBER: u64 = 512 * 1024 * 1024;
 
@@ -167,7 +169,7 @@ impl<R> Checked<'_, R> {
     fn check(&self) -> io::Result<()> {
         self.control.check()?;
         if Instant::now() > self.deadline {
-            return Err(error("7z-verwerkingstijd overschreden (120 seconden)"));
+            return Err(error("7z-verwerkingstijd overschreden (600 seconden)"));
         }
         Ok(())
     }
@@ -226,27 +228,34 @@ fn transcode(
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
     let metadata = file.metadata()?;
-    if !metadata.is_file() || metadata.len() > INPUT || file_version(&metadata) != expected {
+    if !metadata.is_file() || metadata.len() > READ_INPUT || file_version(&metadata) != expected {
         return Err(error(
-            "7z vereist een ongewijzigd gewoon bestand van maximaal 32 MiB",
+            "7z vereist een ongewijzigd gewoon bestand van maximaal 4 GiB",
         ));
     }
-    let deadline = Instant::now() + Duration::from_secs(120);
-    let mut bytes = Vec::with_capacity(metadata.len() as usize + 1);
-    Checked {
-        inner: &file,
-        control: c,
-        deadline,
-    }
-    .take(INPUT + 1)
-    .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 != metadata.len() || file_version(&file.metadata()?) != expected {
+    let deadline = Instant::now() + Duration::from_secs(600);
+    let snapshot_path = output.with_extension("source.7z");
+    let mut snapshot = fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&snapshot_path)?;
+    let copied = io::copy(
+        &mut Checked {
+            inner: &file,
+            control: c,
+            deadline,
+        }
+        .take(READ_INPUT + 1),
+        &mut snapshot,
+    )?;
+    if copied != metadata.len() || file_version(&file.metadata()?) != expected {
+        let _ = fs::remove_file(&snapshot_path);
         return Err(error("7z gewijzigd tijdens lezen"));
     }
     version(path, expected)?;
-    check_header_budget(&bytes)?;
+    // Unlinked right away: the open handle keeps the private snapshot readable until we finish.
+    fs::remove_file(&snapshot_path)?;
+    check_header_budget(&crate::rar_archive::Mapped::new(&snapshot)?)?;
+    snapshot.seek(SeekFrom::Start(0))?;
     let mut input = Checked {
-        inner: io::Cursor::new(bytes),
+        inner: io::BufReader::new(snapshot),
         control: c,
         deadline,
     };

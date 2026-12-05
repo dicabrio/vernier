@@ -405,7 +405,12 @@ pub fn zip_extract_selected(
 
 /// Only owned children are terminated; output is bounded and no shell interpolation is used.
 pub fn command(command: Command, input: &[u8], c: &Control) -> io::Result<String> {
-    let (status, out, err) = command_result(command, input, c)?;
+    command_timeout(command, input, c, 120)
+}
+
+/// [`command`] with a longer time limit, for conversions of large local archives.
+pub fn command_timeout(command: Command, input: &[u8], c: &Control, seconds: u64) -> io::Result<String> {
+    let (status, out, err) = command_result(command, input, c, seconds)?;
     if !status.success() {
         return Err(error(format!(
             "Externe taak mislukt ({status}): {err}{out}"
@@ -418,6 +423,7 @@ fn command_result(
     mut command: Command,
     input: &[u8],
     c: &Control,
+    seconds: u64,
 ) -> io::Result<(std::process::ExitStatus, String, String)> {
     use std::os::unix::process::CommandExt;
     c.check()?;
@@ -438,7 +444,7 @@ fn command_result(
             break status;
         }
         if c.cancelled.load(Ordering::Relaxed)
-            || start.elapsed() > Duration::from_secs(120)
+            || start.elapsed() > Duration::from_secs(seconds)
             || stdout.metadata()?.len() + stderr.metadata()?.len() > 4 * 1024 * 1024
         {
             unsafe {
@@ -446,7 +452,7 @@ fn command_result(
             }
             let _ = child.wait();
             return Err(error(
-                "Externe taak geannuleerd of tijd-/uitvoerlimiet bereikt (120 s / 4 MiB)",
+                format!("Externe taak geannuleerd of tijd-/uitvoerlimiet bereikt ({seconds} s / 4 MiB)"),
             ));
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -500,7 +506,7 @@ pub fn text_diff(left: &Path, right: &Path, c: &Control) -> io::Result<String> {
     cmd.env("LC_ALL", "C")
         .args(["-u", "-L", "Bron", "-L", "Doel", "--"])
         .args(&snapshots);
-    let (status, out, err) = command_result(cmd, &[], c)?;
+    let (status, out, err) = command_result(cmd, &[], c, 120)?;
     if !matches!(status.code(), Some(0 | 1)) || !err.is_empty() {
         return Err(error(format!(
             "Tekstvergelijking mislukt ({status}): {err}"
@@ -524,7 +530,7 @@ pub fn text_merge(
     cmd.env("LC_ALL", "C")
         .args(["-m", "-L", "Bron", "-L", "Basis", "-L", "Doel", "--"])
         .args(&snapshots);
-    let (status, out, err) = command_result(cmd, &[], c)?;
+    let (status, out, err) = command_result(cmd, &[], c, 120)?;
     if !matches!(status.code(), Some(0 | 1)) || !err.is_empty() {
         return Err(error(format!("Driewegmerge mislukt ({status}): {err}")));
     }

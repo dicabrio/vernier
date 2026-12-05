@@ -17,6 +17,8 @@ use std::{
 
 const MEMBER: u64 = 512 * 1024 * 1024;
 const TOTAL: u64 = 4 * 1024 * 1024 * 1024;
+/// Converting a multi-GiB ISO/PKG takes longer than the usual 120 s external-process limit.
+const CONVERT_SECONDS: u64 = 600;
 const ENCRYPTED: &str =
     "Versleutelde RAR wordt niet ondersteund (de macOS-lezer kent geen RAR-wachtwoorden)";
 const VOLUMES: &str = "RAR-volumes (.partN.rar) worden niet ondersteund";
@@ -355,18 +357,18 @@ fn refuse(report: &str) -> io::Error {
         ))
     }
 }
-/// Sandboxed Apple gzip (gzip/bzip2/xz) or in-process bounded LZMA into `root/input`.
-fn decompress(bytes: Vec<u8>, root: &Path, limit: u64, c: &Control) -> io::Result<PathBuf> {
+/// Sandboxed Apple gzip (gzip/bzip2/xz) or in-process bounded LZMA of `source` into `root/input`.
+fn decompress(source: &Path, head: &[u8], root: &Path, limit: u64, c: &Control) -> io::Result<PathBuf> {
     let output = root.join("input");
-    let suffix = if bytes.starts_with(b"\x1f\x8b") {
+    let suffix = if head.starts_with(b"\x1f\x8b") {
         "gz"
-    } else if bytes.starts_with(b"BZh") {
+    } else if head.starts_with(b"BZh") {
         "bz2"
-    } else if bytes.starts_with(b"\xfd7zXZ\x00") {
+    } else if head.starts_with(b"\xfd7zXZ\x00") {
         "xz"
     } else {
         c.status("LZMA uitpakken met 64 MiB decoderbudget");
-        let reader = lzma_rust2::LzmaReader::new_mem_limit(io::Cursor::new(bytes), 64 * 1024, None)
+        let reader = lzma_rust2::LzmaReader::new_mem_limit(io::BufReader::new(fs::File::open(source)?), 64 * 1024, None)
             .map_err(|e| error(format!("Ongeldige LZMA-stroom: {e}")))?;
         let mut file = fs::OpenOptions::new()
             .write(true)
@@ -384,8 +386,7 @@ fn decompress(bytes: Vec<u8>, root: &Path, limit: u64, c: &Control) -> io::Resul
         return Ok(output);
     };
     let input = root.join(format!("input.{suffix}"));
-    fs::write(&input, &bytes)?;
-    drop(bytes);
+    fs::rename(source, &input)?;
     let mut command = crate::sandbox::decompress_command(root)?;
     command
         .args(["-d", "-f", "--"])
@@ -393,12 +394,44 @@ fn decompress(bytes: Vec<u8>, root: &Path, limit: u64, c: &Control) -> io::Resul
         .env_remove("GZIP");
     limit_output(&mut command, limit);
     c.status("Native decompressie in sandbox; daarna volledige validatie");
-    let report = tools::command(command, &[], c)
+    let report = tools::command_timeout(command, &[], c, CONVERT_SECONDS)
         .map_err(|e| error(format!("Decompressie mislukt, corrupt of te groot: {e}")))?;
     if !report.trim().is_empty() || !output.is_file() {
         return Err(refuse(&report));
     }
     Ok(output)
+}
+/// Read-only private mapping of our own snapshot, so header checks need no RAM copy.
+pub(crate) struct Mapped {
+    ptr: *mut libc::c_void,
+    len: usize,
+}
+impl Mapped {
+    pub(crate) fn new(file: &fs::File) -> io::Result<Self> {
+        use std::os::fd::AsRawFd;
+        let len = usize::try_from(file.metadata()?.len()).map_err(|_| error("Archief te groot"))?;
+        if len == 0 {
+            return Ok(Self { ptr: std::ptr::null_mut(), len: 0 });
+        }
+        let ptr = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_PRIVATE, file.as_raw_fd(), 0) };
+        if ptr == libc::MAP_FAILED {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self { ptr, len })
+    }
+}
+impl std::ops::Deref for Mapped {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        if self.len == 0 { &[] } else { unsafe { std::slice::from_raw_parts(self.ptr as *const u8, self.len) } }
+    }
+}
+impl Drop for Mapped {
+    fn drop(&mut self) {
+        if self.len != 0 {
+            unsafe { libc::munmap(self.ptr, self.len) };
+        }
+    }
 }
 struct Checked<'a, R> {
     inner: R,
@@ -420,25 +453,38 @@ fn decode(path: &Path, expected: FileVersion, root: &Path, c: &Control) -> io::R
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
-    if !file.metadata()?.is_file() || file.metadata()?.len() > 32 * 1024 * 1024 {
-        return Err(error(
-            "Archief vereist een gewoon bestand van maximaal 32 MiB",
-        ));
+    if !file.metadata()?.is_file() || file.metadata()?.len() > TOTAL {
+        return Err(error("Archief vereist een gewoon bestand van maximaal 4 GiB"));
     }
-    let mut bytes = Vec::new();
-    (&file).take(32 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > 32 * 1024 * 1024 || file_version(&file.metadata()?) != expected {
-        return Err(error("Archief te groot of gewijzigd"));
+    // Private snapshot inside the sandbox root; the original is never read again after this copy.
+    let source = root.join("source");
+    {
+        let mut snapshot = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&source)?;
+        let mut reader = Checked { inner: &file, control: c }.take(TOTAL + 1);
+        c.status("Archief kopiëren naar private momentopname");
+        if io::copy(&mut reader, &mut snapshot)? > TOTAL {
+            return Err(error("Archief groter dan 4 GiB"));
+        }
+        snapshot.sync_all()?;
     }
+    if file_version(&file.metadata()?) != expected {
+        return Err(error("Archief gewijzigd tijdens kopiëren"));
+    }
+    let snapshot = fs::File::open(&source)?;
+    let bytes = Mapped::new(&snapshot)?;
     magic(path, &bytes)?;
     let output = root.join("decoded.tar");
     match route {
         Route::Tar => {
-            let data = decompress(bytes, root, TOTAL + 128 * 1024 * 1024, c)?;
+            let head = bytes[..bytes.len().min(16)].to_vec();
+            drop(bytes);
+            let data = decompress(&source, &head, root, TOTAL + 128 * 1024 * 1024, c)?;
             fs::rename(data, &output)?;
         }
         Route::Stream => {
-            let data = decompress(bytes, root, MEMBER, c)?;
+            let head = bytes[..bytes.len().min(16)].to_vec();
+            drop(bytes);
+            let data = decompress(&source, &head, root, MEMBER, c)?;
             let stem = path.file_stem().ok_or_else(|| error("Geen bestandsnaam"))?;
             let name = tar_archive::safe(Path::new(stem))?;
             if name.components().count() != 1 {
@@ -467,11 +513,9 @@ fn decode(path: &Path, expected: FileVersion, root: &Path, c: &Control) -> io::R
             } else {
                 TOTAL
             };
-            let input = root.join("input");
-            fs::write(&input, &bytes)?;
             drop(bytes);
             let mut argument = std::ffi::OsString::from("@");
-            argument.push(&input);
+            argument.push(&source);
             let mut command = crate::sandbox::archive_command(root)?;
             // -P preserves unsafe member names in the TAR, where our validator rejects them.
             command
@@ -481,7 +525,7 @@ fn decode(path: &Path, expected: FileVersion, root: &Path, c: &Control) -> io::R
                 .env_remove("TAR_OPTIONS");
             limit_output(&mut command, total + 128 * 1024 * 1024);
             c.status("Native macOS-lezer: conversie naar private TAR; daarna volledige validatie");
-            let report = tools::command(command, &[], c).map_err(|e| refuse(&e.to_string()))?;
+            let report = tools::command_timeout(command, &[], c, CONVERT_SECONDS).map_err(|e| refuse(&e.to_string()))?;
             if !report.trim().is_empty() {
                 return Err(refuse(&report));
             }

@@ -532,6 +532,57 @@ fn lha(files: &[(&str, &[u8])]) -> Vec<u8> {
     out
 }
 #[test]
+fn archives_larger_than_32_mib_open_and_extract() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let source = tmp.path().join("src");
+    fs::create_dir(&source)?;
+    // 40 MiB of incompressible bytes, so the archives themselves exceed the old 32 MiB limit.
+    let mut state = 0x9e3779b97f4a7c15u64;
+    let big: Vec<u8> = (0..40 * 1024 * 1024)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state as u8
+        })
+        .collect();
+    fs::write(source.join("big.bin"), &big)?;
+    fs::write(source.join("small.txt"), b"klein")?;
+    for (name, args) in [("big.iso", &["--format", "iso9660"][..]), ("big.cpio", &["--format", "newc"]), ("big.tar", &[][..]), ("big.zip", &["--format", "zip", "--options", "zip:compression=store"])] {
+        let out = tmp.path().join(name);
+        run("/usr/bin/tar", &[&["-c"], args, &["-f", out.to_str().unwrap(), "big.bin", "small.txt"]].concat(), &source)?;
+        assert!(fs::metadata(&out)?.len() > 32 * 1024 * 1024, "{name}");
+        let c = Control::default();
+        let browser = archive::Browser::load(&out, &c)?;
+        let small = browser.entries().into_iter().find(|e| e.path == Path::new("small.txt")).expect("small.txt").clone();
+        let crate::tools::View::Text(text) = archive::preview(&browser.source, &small, &c)? else { panic!() };
+        assert!(text.contains("klein"), "{name}");
+        if rar_archive_supported(&out) {
+            // Full extraction (no 32 MiB preview limit) must reproduce the 40 MiB member exactly.
+            check_roundtrip(&out, &[("small.txt", b"klein")])?;
+            let extracted = PathBuf::from(format!("{}.out", out.display())).join("big.bin");
+            assert!(fs::read(extracted)? == big, "{name}");
+        }
+    }
+    // 7z (store, via 7-Zip when installed): read from a private snapshot instead of memory.
+    let seven = Path::new("/opt/homebrew/bin/7zz");
+    if seven.exists() {
+        let out = tmp.path().join("big.7z");
+        run(seven.to_str().unwrap(), &["a", "-mx0", "-bd", out.to_str().unwrap(), "big.bin", "small.txt"], &source)?;
+        assert!(fs::metadata(&out)?.len() > 32 * 1024 * 1024);
+        let c = Control::default();
+        let browser = archive::Browser::load(&out, &c)?;
+        assert_eq!(browser.entries().len(), 2);
+        let target = tmp.path().join("big7.out");
+        crate::work::run(crate::work::Work::SevenExtract(out.clone(), target.clone()), &[], &c)?;
+        assert!(fs::read(target.join("big.bin"))? == big);
+    }
+    Ok(())
+}
+fn rar_archive_supported(path: &Path) -> bool {
+    super::supported(path)
+}
+#[test]
 fn libarchive_formats_and_compressed_streams_read_only() -> io::Result<()> {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();

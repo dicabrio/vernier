@@ -11,6 +11,8 @@ use std::{
 };
 
 const LIMIT: u64 = 32 * 1024 * 1024;
+/// Browsing reads archives from disk or a private snapshot, never whole into memory.
+const BROWSE_LIMIT: u64 = 4 * 1024 * 1024 * 1024;
 #[derive(Clone)]
 pub struct Source {
     pub path: PathBuf,
@@ -87,9 +89,9 @@ pub(crate) fn open(path: &Path) -> io::Result<fs::File> {
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
-    if !file.metadata()?.is_file() || file.metadata()?.len() > LIMIT {
+    if !file.metadata()?.is_file() || file.metadata()?.len() > BROWSE_LIMIT {
         return Err(error(
-            "Archiefbrowser vereist een gewoon archief van maximaal 32 MiB",
+            "Archiefbrowser vereist een gewoon archief van maximaal 4 GiB",
         ));
     }
     Ok(file)
@@ -505,7 +507,7 @@ impl Browser {
             if !enabled { ui.disable(); }
             ui.label(self.source.display_path.to_string_lossy());
             if self.source.depth > 0 { ui.small(format!("Genest niveau {}/4: private, onversleutelde momentopname; geen terugschrijven. Bovenliggende archieven/sleutels blijven bewaard voor Terug. Sluiten is geen secure erase.", self.source.depth)); }
-            if crate::rar_archive::supported(&self.source.path) { ui.small("Native macOS-lezer (libarchive/gzip in sandbox) via private TAR, volledige controle bij elke actie; 32 MiB input, 512 MiB/lid, 4 GiB inhoud. RAR4/RAR5, ISO, CAB, LHA, XAR/PKG, CPIO en gz/bz2/xz/lzma. Geen wachtwoorden, RAR-volumes, solid RAR4, links of uitvoer in deze formaten; geen totale geheugenlimiet."); }
+            if crate::rar_archive::supported(&self.source.path) { ui.small("Native macOS-lezer (libarchive/gzip in sandbox) via private TAR, volledige controle bij elke actie; 4 GiB input (private momentopname, conversie max. 10 min), 512 MiB/lid, 4 GiB inhoud. RAR4/RAR5, ISO, CAB, LHA, XAR/PKG, CPIO en gz/bz2/xz/lzma. Geen wachtwoorden, RAR-volumes, solid RAR4, links of uitvoer in deze formaten; geen totale geheugenlimiet."); }
             if crate::tar_archive::supported(&self.source.path) { ui.small("TAR leest bij openen, preview en uitpakken de hele stroom (maximaal 4 GiB inhoud); ook niet-geselecteerde leden worden gevalideerd. Geen inhoudschecksum voor kale TAR."); }
             if self.encrypted {
                 ui.small("Versleutelde ZIP/7z: namen zijn zichtbaar. Stel een wachtwoord in voor previews/selectie-extractie. Alleen gekozen leden worden inhoudelijk gecontroleerd.");
