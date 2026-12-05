@@ -7,6 +7,8 @@ mod archive_writeback;
 #[cfg(test)]
 mod browser_panels_tests;
 mod checksums;
+#[allow(dead_code)]
+mod codec;
 mod editor;
 mod files;
 #[cfg(test)]
@@ -26,6 +28,8 @@ mod search;
 mod settings;
 mod seven_archive;
 mod sftp;
+#[allow(dead_code)]
+mod split;
 mod sync;
 mod tar_archive;
 mod toolbox;
