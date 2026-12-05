@@ -466,13 +466,15 @@ pub fn run(work: Work, protected: &[PathBuf], c: &Control) -> io::Result<Output>
             sources,
             destination,
         } => Output::text(checksums::create(
-            &root,
             &sources,
+            &root,
             &destination,
+            checksums::Algorithm::Sha256,
+            false,
             protected,
             c,
         )?),
-        Work::VerifyChecksums(path) => Output::text(checksums::verify(&path, c)?),
+        Work::VerifyChecksums(path) => Output::text(checksums::verify_any(&path, c)?),
         Work::TarList(path) => {
             Output::text(crate::tar_archive::process(&path, None, protected, c)?)
         }
