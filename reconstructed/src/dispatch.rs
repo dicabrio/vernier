@@ -589,6 +589,8 @@ impl App {
                     } else {
                         self.status = "Selecteer bestanden om te bekijken".into();
                     }
+                } else if let Some(line) = self.assoc_line(|x| &x.view) {
+                    self.run_line(&line, context);
                 } else if self.tc.config.use_ext_viewer && let Some(file) = self.panels[a].selected_file() {
                     let line = expand(&self.tc.config.ext_viewer.clone(), Some(&file), &self.panels[a].directory.clone(), None);
                     self.run_line(&line, context);
@@ -603,7 +605,9 @@ impl App {
                 }
             }
             Op::Edit => {
-                if self.tc.config.use_ext_editor && let Some(file) = self.panels[a].selected_file() {
+                if let Some(line) = self.assoc_line(|x| &x.edit) {
+                    self.run_line(&line, context);
+                } else if self.tc.config.use_ext_editor && let Some(file) = self.panels[a].selected_file() {
                     let line = expand(&self.tc.config.ext_editor.clone(), Some(&file), &self.panels[a].directory.clone(), None);
                     self.run_line(&line, context);
                 } else {
@@ -1324,6 +1328,15 @@ impl App {
             Op::ExchangeTabs => self.execute(Op::Exchange, context),
             Op::GoToLockedDir => self.panels[a].go_locked_dir(),
         }
+    }
+
+    /// The expanded view/edit command of the first association matching the cursor file.
+    fn assoc_line(&self, field: impl Fn(&crate::config::Association) -> &String) -> Option<String> {
+        let panel = &self.panels[self.active];
+        let file = panel.selected_file()?;
+        let name = file.file_name()?.to_string_lossy().into_owned();
+        let assoc = self.tc.config.associations.iter().find(|x| !field(x).trim().is_empty() && Mask::new(&x.mask).is_ok_and(|m| m.matches(&name, false)))?;
+        Some(expand(field(assoc), Some(&file), &panel.directory, None))
     }
 
     fn open_toolbox(&mut self, page: &str) {

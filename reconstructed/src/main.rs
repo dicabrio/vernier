@@ -676,7 +676,16 @@ impl App {
                         .map(|path| Outcome::Message(format!("Map aangemaakt: {}", path.display())))
                 }
                 Job::Preview(path) if archive::supported(&path) => {
-                    archive::Browser::load(&path, &control).map(Outcome::Archive)
+                    // Too large or not matching its extension: fall back to the plain text/hex viewer.
+                    archive::Browser::load(&path, &control).map(Outcome::Archive).or_else(|error| {
+                        if control.cancelled.load(Ordering::Relaxed) {
+                            return Err(error);
+                        }
+                        tools::view(&path).map(|view| match view {
+                            tools::View::Text(text) => Outcome::Preview(Preview { path, text: format!("[Niet als archief geopend: {error}]\n\n{text}") }),
+                            tools::View::Image { size, rgba } => Outcome::Image { path, size, rgba },
+                        })
+                    })
                 }
                 Job::Preview(path) => tools::view(&path).map(|view| match view {
                     tools::View::Text(text) => Outcome::Preview(Preview { path, text }),
@@ -2038,6 +2047,46 @@ mod tests {
             .unwrap()
             .recv_timeout(Duration::from_secs(5))
             .unwrap()
+    }
+
+    #[test]
+    fn every_total_commander_command_runs_and_renders_without_touching_files() {
+        use commands::{Op, Special};
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["a.txt", "b.txt", "c.md"] {
+            fs::write(temp.path().join(name), name).unwrap();
+        }
+        fs::create_dir(temp.path().join("sub")).unwrap();
+        let before: Vec<_> = fs::read_dir(temp.path()).unwrap().map(|e| e.unwrap().path()).collect();
+        let context = egui::Context::default();
+        let frame = |app: &mut App| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 750.0))), ..Default::default() };
+            let _ = context.run(input, |ctx| app.draw(ctx));
+        };
+        let mut ran = 0;
+        for (name, _, _) in commands::catalog() {
+            let Some(op) = commands::parse(name) else { continue };
+            // Skip commands that open other apps or write the system clipboard.
+            if matches!(op, Op::ExecuteDos | Op::Associate | Op::Homepage | Op::Open(Special::Settings | Special::Printers) | Op::CutToClipboard | Op::CopyToClipboard | Op::Exit | Op::Minimize | Op::Maximize | Op::Paste | Op::LoadSelectionFromClip) {
+                continue;
+            }
+            let mut app = ready_app(temp.path().into());
+            app.panels[1].navigate(temp.path().join("sub"));
+            app.panels[1].wait();
+            app.panels[0].select_step(true);
+            app.panels[0].toggle_mark();
+            frame(&mut app);
+            app.run_command(name, &context);
+            frame(&mut app);
+            frame(&mut app);
+            if let Some(rx) = app.pending.take() {
+                let _ = rx.recv_timeout(Duration::from_secs(20));
+            }
+            ran += 1;
+        }
+        assert!(ran > 500, "{ran}");
+        let after: Vec<_> = fs::read_dir(temp.path()).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(before.len(), after.len(), "geen opdracht mag zonder bevestiging bestanden maken of verwijderen");
     }
 
     #[test]
