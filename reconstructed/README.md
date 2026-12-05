@@ -1,4 +1,4 @@
-# Vernier 0.41 — macOS-bestandsbeheerder in Rust
+# Vernier 0.42 — macOS-bestandsbeheerder in Rust
 
 Vernier is een zelfstandige tweepaneels-bestandsbeheerder voor Apple Silicon, geïnspireerd op Total Commander. De kernfuncties zijn onafhankelijk geïmplementeerd; dit is **geen volledige Total Commander-port** en de volledige uitbreidingslijst is nog niet afgewerkt. Exacte mogelijkheden, testdekking en beperkingen staan in [FEATURES.md](FEATURES.md).
 
@@ -35,8 +35,17 @@ Lokaal/ad-hoc ondertekend, niet genotariseerd voor distributie; niets is in `/Ap
 | Naar macOS-prullenmand | F8 |
 | Beide panelen vernieuwen | Cmd+R |
 | Sluit dialoog/viewer/rapport | Escape |
+| Snel zoeken | letters typen; ↑/↓ volgende, Esc sluit |
+| Groep (de)selecteren / omkeren / herstellen | + / − / * / / |
+| Opdrachtenoverzicht (alle TC-opdrachten) | F9 |
+| Zoekbaar hoofdmenu | F10 |
+| Opdrachtregel | onderaan; Enter uitvoeren, ⇧Enter in Terminal |
+| Kopiëren/knippen/plakken (Finder-klembord) | Cmd+C / Cmd+X / Cmd+V |
+| Nieuwe tab / sluiten | Ctrl+T / Ctrl+W |
+| Snelweergave | Ctrl+Q |
+| Overige Total Commander-toetsen | Help → Sneltoetsen (cm_Keyboard) |
 
-Op een Mac-toetsenbord kunnen F-toetsen **Fn** vereisen. Alle acties hebben zichtbare knoppen. Tijdens typen worden paneelsneltoetsen niet als bestandsopdrachten verwerkt.
+Op een Mac-toetsenbord kunnen F-toetsen **Fn** vereisen. Ctrl is de fysieke Control-toets (zoals in TC); eigen toetsen stel je in onder Configuratie → Sneltoetsen of via F9. Alle acties hebben zichtbare knoppen. Tijdens typen worden paneelsneltoetsen niet als bestandsopdrachten verwerkt.
 
 **Selectie:** gemarkeerde zichtbare items hebben voorrang. Zonder markeringen geldt het huidige item. Gefilterde/verborgen items worden niet stilzwijgend meegenomen. Een mapactie verwerkt de geselecteerde map recursief.
 

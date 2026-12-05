@@ -7,8 +7,8 @@
     <key>CFBundleIdentifier</key><string>local.vernier.app</string>
     <key>CFBundleExecutable</key><string>Vernier</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.41.0</string>
-    <key>CFBundleVersion</key><string>41</string>
+    <key>CFBundleShortVersionString</key><string>0.42.0</string>
+    <key>CFBundleVersion</key><string>42</string>
     <key>LSMinimumSystemVersion</key><string>12.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSDocumentsFolderUsageDescription</key><string>Toon en beheer bestanden in de door jou gekozen documentenmap.</string>
