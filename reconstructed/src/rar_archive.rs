@@ -283,8 +283,14 @@ fn preflight5(bytes: &[u8], c: &Control) -> io::Result<u64> {
                         .checked_add(length)
                         .filter(|next| *next <= end && length > 0)
                         .ok_or_else(|| error("Ongeldig RAR5-extrarecord"))?;
-                    if vint(block, &mut record)? == 1 {
-                        return Err(error(ENCRYPTED));
+                    match vint(block, &mut record)? {
+                        1 => return Err(error(ENCRYPTED)),
+                        5 => {
+                            return Err(error(
+                                "RAR-links (symlink/hardlink/bestandskopie) worden niet ondersteund",
+                            ));
+                        }
+                        _ => {}
                     }
                     record = next;
                 }

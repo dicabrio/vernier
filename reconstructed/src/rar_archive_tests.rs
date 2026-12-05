@@ -408,11 +408,15 @@ fn rar5_and_relaxed_rar4_read_and_refuse_volumes_encryption() -> io::Result<()> 
     assert_eq!(archive::Browser::load(&path, &c)?.entries().len(), 5);
     let crypt = [vint(1), vint(0), vint(0), vec![15], vec![0; 32]].concat();
     let crypt = [vint(crypt.len() as u64), crypt].concat();
+    // Redirection record (type 5): Unix symlink to "target".
+    let link = [vint(5), vint(1), vint(0), vint(6), b"target".to_vec()].concat();
+    let link = [vint(link.len() as u64), link].concat();
     for (bad, message) in [
         (rar5(SAMPLE, 1, 0, &[]), "volumes"),
         (rar5(SAMPLE, 0, 8, &[]), "volumes"),
         (rar5(SAMPLE, 0, 0x10, &[]), "volumes"),
         (rar5(SAMPLE, 0, 0, &crypt), "Versleutelde"),
+        (rar5(SAMPLE, 0, 0, &link), "links"),
     ] {
         fs::write(&path, &bad)?;
         let error = archive::Browser::load(&path, &c).err().unwrap().to_string();
@@ -535,6 +539,8 @@ fn libarchive_formats_and_compressed_streams_read_only() -> io::Result<()> {
     fs::create_dir_all(source.join("d"))?;
     fs::write(source.join("a.txt"), b"hello")?;
     fs::write(source.join("d/b.bin"), [0u8, 255, 1])?;
+    // Non-ASCII name: must survive libarchive without a locale warning (Finder has no LANG).
+    fs::write(source.join("d/é.txt"), b"accent")?;
     let tree = [("a.txt", &b"hello"[..]), ("d/b.bin", &[0u8, 255, 1][..])];
     for (name, args) in [
         ("t.iso", &["--format", "iso9660"][..]),
@@ -555,6 +561,11 @@ fn libarchive_formats_and_compressed_streams_read_only() -> io::Result<()> {
             &source,
         )?;
         check_roundtrip(Path::new(out), &tree)?;
+        assert_eq!(
+            fs::read(Path::new(&format!("{out}.out")).join("d/é.txt"))?,
+            b"accent",
+            "{name}"
+        );
     }
     for (name, flag) in [
         ("a.txt.gz", "-z"),
