@@ -1576,6 +1576,12 @@ impl App {
                         }
                     }
                 }
+                // Wired in the parallel main.rs rewrite (Work::RemoteListPlan / RemoteAction::Resume).
+                Some(
+                    remote_browser::Event::DownloadList(..) | remote_browser::Event::Resume(..),
+                ) => {
+                    self.status = "Nog niet gekoppeld in dit venster".into();
+                }
                 None => {}
             }
         }

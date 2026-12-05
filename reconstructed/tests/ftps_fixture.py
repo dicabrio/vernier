@@ -32,6 +32,8 @@ def session(connection):
     encrypted = False
     rename_from = None
     reader = None
+    ascii_mode = False
+    restart = 0
 
     def reply(message):
         connection.sendall((message + '\r\n').encode())
@@ -78,7 +80,13 @@ def session(connection):
                     reply('250 Directory changed')
                 else:
                     reply('550 Missing directory')
-            elif verb in ('TYPE', 'OPTS', 'NOOP'):
+            elif verb == 'TYPE':
+                ascii_mode = argument.upper().startswith('A')
+                reply('200 Accepted')
+            elif verb == 'REST':
+                restart = int(argument)
+                reply('350 Restarting')
+            elif verb in ('OPTS', 'NOOP'):
                 reply('200 Accepted')
             elif verb == 'SYST':
                 reply('215 UNIX Type: L8')
@@ -127,6 +135,7 @@ def session(connection):
                     reply('550 Missing file')
                     continue
                 reply('150 Opening protected data channel')
+                restart = 0 if verb != 'RETR' else restart
                 raw, _ = passive.accept()
                 raw.settimeout(5)
                 data = context.wrap_socket(raw, server_side=True)
@@ -142,10 +151,15 @@ def session(connection):
                             if len(content) > 1024 * 1024:
                                 raise ValueError('Fixture upload limit')
                         failed = content.startswith(b'VERNIER_FAIL_UPLOAD')
+                        if ascii_mode:
+                            content = content.replace(b'\r\n', b'\n')
                         path.write_bytes(content[:5] if failed else content)
                     elif verb == 'RETR':
                         failed = path.name == 'fail-download.bin'
-                        data.sendall(b'partial' if failed else path.read_bytes())
+                        content = path.read_bytes()[restart:]
+                        if ascii_mode:  # Network ASCII: server sends CRLF line endings.
+                            content = content.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
+                        data.sendall(b'partial' if failed else content)
                         if path.name == 'change-after-read.txt':
                             path.write_bytes(b'after!')
                     elif verb == 'MLSD':

@@ -265,6 +265,7 @@ pub fn upload(plan: &Plan, protected: &[PathBuf], c: &Control) -> io::Result<Str
         for node in &plan.nodes {
             c.check()?;
             let mut remote = plan.remote.clone();
+            remote.transfer.mode = tools::TransferMode::Binary; // Final size check is byte-exact.
             remote.path.push_str(node.path.to_str().unwrap());
             remote.local = snapshot.path().join(&node.path);
             if node.hash.is_none() {
@@ -343,6 +344,7 @@ mod tests {
             path: "/new/".into(),
             action: RemoteAction::Browse,
             local: temp.path().into(),
+            transfer: Default::default(),
         };
         let roots = vec![tree.clone(), file.clone()];
         let before = inventory(&remote, Some(&roots), &c)?;
@@ -403,6 +405,7 @@ mod tests {
             path: "/new/".into(),
             action: RemoteAction::Browse,
             local: source.clone(),
+            transfer: Default::default(),
         };
         let c = Control::default();
         let before = inventory(&remote, None, &c)?;

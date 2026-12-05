@@ -19,7 +19,14 @@ pub enum Event {
     DownloadSelection(Vec<Entry>, String),
     Upload(String),
     Preview(Entry),
+    #[allow(dead_code)] // shortcut: main.rs entry point, unused until the main.rs rewrite wires it; drop then.
+    /// Download list: (absolute remote directory, entry) pairs into a NEW local map.
+    DownloadList(Vec<(String, Entry)>, String),
+    #[allow(dead_code)] // shortcut: main.rs entry point, unused until the main.rs rewrite wires it; drop then.
+    /// Resume (remote name, existing smaller local partial name) with `RemoteAction::Resume`.
+    Resume(String, String),
 }
+const LIST_LIMIT: usize = 10_000;
 pub struct Browser {
     pub remote: Remote,
     pub(crate) entries: Vec<Entry>,
@@ -27,6 +34,8 @@ pub struct Browser {
     download_name: String,
     upload_name: String,
     selected: BTreeSet<usize>,
+    show_hidden: bool,
+    download_list: Vec<(String, Entry)>,
 }
 fn parse(text: &str) -> io::Result<Vec<Entry>> {
     if text.len() > 4 * 1024 * 1024 {
@@ -172,7 +181,106 @@ impl Browser {
             download_name: String::new(),
             upload_name: String::new(),
             selected: BTreeSet::new(),
+            show_hidden: false,
+            download_list: Vec::new(),
         })
+    }
+    #[allow(dead_code)] // shortcut: main.rs entry point, unused until the main.rs rewrite wires it; drop then.
+    /// Carry view settings and the download list over a reload of the same server.
+    pub fn inherit(&mut self, previous: &Browser) {
+        let (a, b) = (&self.remote, &previous.remote);
+        if a.protocol == b.protocol && a.server == b.server && a.port == b.port {
+            self.show_hidden = previous.show_hidden;
+            self.download_list = previous.download_list.clone();
+        }
+    }
+    /// Only a view filter: plans and previews always see the complete listing.
+    fn visible(&self, entry: &Entry) -> bool {
+        (self.show_hidden || !entry.name.starts_with('.'))
+            && entry
+                .name
+                .to_lowercase()
+                .contains(&self.filter.to_lowercase())
+    }
+    pub fn toggle_hidden(&mut self) {
+        self.show_hidden = !self.show_hidden;
+        self.selected.clear();
+    }
+    #[allow(dead_code)] // shortcut: main.rs entry point, unused until the main.rs rewrite wires it; drop then.
+    pub fn show_hidden(&self) -> bool {
+        self.show_hidden
+    }
+    #[allow(dead_code)] // shortcut: main.rs entry point, unused until the main.rs rewrite wires it; drop then.
+    pub fn set_transfer_mode(&mut self, mode: tools::TransferMode) {
+        self.remote.transfer.mode = mode;
+    }
+    /// Adds checked, visible files with a known size; returns how many were new.
+    pub fn add_selection_to_list(&mut self) -> usize {
+        let mut added = 0;
+        for index in &self.selected {
+            let Some(entry) = self.entries.get(*index) else {
+                continue;
+            };
+            if entry.directory != Some(false) || entry.size.is_none() || !self.visible(entry) {
+                continue;
+            }
+            if self.download_list.len() >= LIST_LIMIT {
+                break;
+            }
+            if !self
+                .download_list
+                .iter()
+                .any(|(directory, item)| *directory == self.remote.path && item.name == entry.name)
+            {
+                self.download_list
+                    .push((self.remote.path.clone(), entry.clone()));
+                added += 1;
+            }
+        }
+        added
+    }
+    #[allow(dead_code)] // shortcut: main.rs entry point, unused until the main.rs rewrite wires it; drop then.
+    pub fn download_list(&self) -> &[(String, Entry)] {
+        &self.download_list
+    }
+    pub fn remove_from_list(&mut self, index: usize) {
+        if index < self.download_list.len() {
+            self.download_list.remove(index);
+        }
+    }
+    pub fn clear_list(&mut self) {
+        self.download_list.clear();
+    }
+    /// Local target is Doelnaam or "downloadlijst"; the plan refuses an existing map.
+    pub fn download_list_event(&self) -> Option<Event> {
+        (!self.download_list.is_empty()).then(|| {
+            Event::DownloadList(
+                self.download_list.clone(),
+                if self.download_name.is_empty() {
+                    "downloadlijst".into()
+                } else {
+                    self.download_name.clone()
+                },
+            )
+        })
+    }
+    /// One checked visible file; Doelnaam (or the remote name) names the existing local partial.
+    pub fn resume_event(&self) -> Option<Event> {
+        let [index] = self.selected.iter().copied().collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        let entry = self
+            .entries
+            .get(index)
+            .filter(|e| e.directory == Some(false) && self.visible(e))?;
+        Some(Event::Resume(
+            entry.name.clone(),
+            if self.download_name.is_empty() {
+                entry.name.clone()
+            } else {
+                self.download_name.clone()
+            },
+        ))
     }
     pub(crate) fn selection_for(&self, event: &Event) -> Option<(Vec<Entry>, String)> {
         match event {
@@ -189,12 +297,7 @@ impl Browser {
         let mut entries = Vec::new();
         for index in &self.selected {
             let entry = self.entries.get(*index)?;
-            if entry.directory.is_none()
-                || !entry
-                    .name
-                    .to_lowercase()
-                    .contains(&self.filter.to_lowercase())
-            {
+            if entry.directory.is_none() || !self.visible(entry) {
                 return None;
             }
             entries.push(entry.clone());
@@ -210,13 +313,6 @@ impl Browser {
             ));
         }
         let entry = entries.first()?;
-        if !entry
-            .name
-            .to_lowercase()
-            .contains(&self.filter.to_lowercase())
-        {
-            return None;
-        }
         let local = if self.download_name.is_empty() {
             entry.name.clone()
         } else {
@@ -232,12 +328,11 @@ impl Browser {
     }
 
     pub(crate) fn select_visible(&mut self) {
-        let filter = self.filter.to_lowercase();
         self.selected = self
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| e.directory.is_some() && e.name.to_lowercase().contains(&filter))
+            .filter(|(_, e)| e.directory.is_some() && self.visible(e))
             .map(|(i, _)| i)
             .collect();
     }
@@ -284,8 +379,38 @@ impl Browser {
                 if ui.button("Alles zichtbaar selecteren").clicked() { self.select_visible(); }
                 if ui.button("Selectie wissen").clicked() { self.selected.clear(); } });
             ui.small("Eén map of meerdere bronnen: eerst een leesplan en bevestiging naar één nieuwe externe map. Geen samenvoegen; fouten kunnen gedeeltelijke inhoud achterlaten. Eén bestand behoudt de afzonderlijke uploadroute.");
-            let filter = self.filter.to_lowercase();
-            let visible: Vec<_> = self.entries.iter().enumerate().filter(|(_, e)| e.name.to_lowercase().contains(&filter)).collect();
+            ui.horizontal_wrapped(|ui| {
+                let mut hidden = self.show_hidden;
+                if ui.checkbox(&mut hidden, "Verborgen bestanden (.naam) tonen").changed() { self.toggle_hidden(); }
+                ui.label("Overdrachtsmodus:");
+                let mode = &mut self.remote.transfer.mode;
+                ui.selectable_value(mode, tools::TransferMode::Binary, "Binair");
+                ui.selectable_value(mode, tools::TransferMode::Ascii, "ASCII");
+                ui.selectable_value(mode, tools::TransferMode::Auto, "Automatisch");
+                if *mode == tools::TransferMode::Auto { ui.label("Tekstextensies:"); let response = ui.text_edit_singleline(&mut self.remote.transfer.ascii_extensions); *typing |= response.has_focus() || response.lost_focus(); }
+            });
+            ui.small("ASCII/automatisch geldt alleen voor losse FTP(S)-downloads en -uploads; SFTP, hervatten, voorbeelden en plannen (mappen, selectie, downloadlijst) blijven binair vanwege exacte groottecontrole.");
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(self.selected.len() == 1, egui::Button::new("Download hervatten…")).on_hover_text("Vult een bestaand, kleiner lokaal bestand (Doelnaam of externe naam) aan; groter of gelijk wordt geweigerd").clicked() { event = self.resume_event(); }
+                if ui.add_enabled(!self.selected.is_empty(), egui::Button::new("Aan downloadlijst toevoegen")).clicked() { self.add_selection_to_list(); }
+                if ui.add_enabled(!self.download_list.is_empty(), egui::Button::new(format!("Downloadlijst downloaden ({})…", self.download_list.len()))).on_hover_text("Naar één NIEUWE lokale map (Doelnaam of 'downloadlijst'); namen moeten uniek zijn").clicked() { event = self.download_list_event(); }
+                if ui.add_enabled(!self.download_list.is_empty(), egui::Button::new("Lijst wissen")).clicked() { self.clear_list(); }
+            });
+            if !self.download_list.is_empty() {
+                egui::CollapsingHeader::new(format!("Downloadlijst: {} items", self.download_list.len())).id_salt("download-list").show(ui, |ui| {
+                    egui::ScrollArea::vertical().id_salt("download-list-rows").max_height(120.0).show(ui, |ui| {
+                        let mut remove = None;
+                        for (index, (directory, entry)) in self.download_list.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Verwijderen").on_hover_text(format!("Verwijder {directory}{} uit de lijst", entry.name)).clicked() { remove = Some(index); }
+                                ui.label(format!("{directory}{}{}", entry.name, entry.size.map(|s| format!(" — {s} bytes")).unwrap_or_default()));
+                            });
+                        }
+                        if let Some(index) = remove { self.remove_from_list(index); }
+                    });
+                });
+            }
+            let visible: Vec<_> = self.entries.iter().enumerate().filter(|(_, e)| self.visible(e)).collect();
             ui.label(format!("{} items · {} geselecteerd", visible.len(), self.selected.len()));
             ui.small("Meerdere items: eerst een alleen-lezen plan, daarna bevestigen naar één nieuwe lokale map. Geen gedeeltelijke publicatie.");
             egui::ScrollArea::vertical().id_salt("browser-rows").max_height((body_height - (ui.cursor().top() - content_top)).max(120.0)).auto_shrink([false, false]).show_rows(ui, 24.0, visible.len(), |ui, range| {
@@ -324,6 +449,7 @@ mod tests {
                 path: "/".into(),
                 action: RemoteAction::Browse,
                 local: Default::default(),
+                transfer: Default::default(),
             },
             entries: parse(
                 "type=file;size=1; alpha.txt\ntype=file;size=2; beta.txt\ntype=dir; folder\ntype=OS.unix=slink; link\n",
@@ -332,6 +458,8 @@ mod tests {
             download_name: String::new(),
             upload_name: String::new(),
             selected: BTreeSet::new(),
+            show_hidden: false,
+            download_list: Vec::new(),
         };
         browser.select_visible();
         let Some(Event::DownloadSelection(entries, target)) = browser.copy_event() else {
@@ -389,6 +517,7 @@ mod tests {
                     path: "/pub/".into(),
                     action: RemoteAction::Browse,
                     local: Default::default(),
+                    transfer: Default::default(),
                 },
                 entries: parse(
                     "type=file;size=7; remote.txt\ntype=dir; folder\ntype=OS.unix=slink; link\n",
@@ -397,6 +526,8 @@ mod tests {
                 download_name: String::new(),
                 upload_name: String::new(),
                 selected: BTreeSet::new(),
+                show_hidden: false,
+                download_list: Vec::new(),
             });
             let browser = app.remote_browser.as_mut().unwrap();
             browser.selected = browser
@@ -508,6 +639,66 @@ mod tests {
             app.panels[1 - side].wait();
         }
         assert_eq!(std::fs::read_to_string(local.join("local.txt"))?, "fixture");
+        Ok(())
+    }
+
+    #[test]
+    fn hidden_view_filter_and_download_list_limit() -> io::Result<()> {
+        let make = |server: &str| -> io::Result<Browser> {
+            Ok(Browser {
+                remote: Remote {
+                    protocol: tools::Protocol::Sftp,
+                    server: server.into(),
+                    port: None,
+                    use_netrc: false,
+                    ca_file: None,
+                    path: "/".into(),
+                    action: RemoteAction::Browse,
+                    local: Default::default(),
+                    transfer: Default::default(),
+                },
+                entries: parse(
+                    "type=file;size=1; .env\ntype=file;size=2; b.txt\ntype=file; nosize\n",
+                )?,
+                filter: String::new(),
+                download_name: String::new(),
+                upload_name: String::new(),
+                selected: BTreeSet::new(),
+                show_hidden: false,
+                download_list: Vec::new(),
+            })
+        };
+        let mut browser = make("fixture.invalid")?;
+        browser.selected = (0..3).collect();
+        assert!(browser.copy_event().is_none()); // A hidden selected item is never downloaded silently.
+        assert!(browser.resume_event().is_none());
+        assert_eq!(browser.add_selection_to_list(), 1); // b.txt only: hidden and unknown size skipped.
+        browser.select_visible();
+        assert_eq!(browser.selected.len(), 2);
+        browser.toggle_hidden();
+        assert!(browser.selected.is_empty());
+        browser.select_visible();
+        assert_eq!(browser.selected.len(), 3);
+        browser.selected = [0].into();
+        assert!(
+            matches!(browser.resume_event(), Some(Event::Resume(name, local)) if name == ".env" && local == ".env")
+        );
+        browser.set_transfer_mode(tools::TransferMode::Ascii);
+        assert!(browser.remote.transfer.mode == tools::TransferMode::Ascii);
+        let filler = browser.entries[1].clone();
+        browser.download_list = (0..LIST_LIMIT)
+            .map(|i| (format!("/d{i}/"), filler.clone()))
+            .collect();
+        assert_eq!(browser.add_selection_to_list(), 0);
+        assert_eq!(browser.download_list().len(), LIST_LIMIT);
+        browser.remove_from_list(0);
+        browser.remove_from_list(usize::MAX);
+        assert_eq!(browser.download_list().len(), LIST_LIMIT - 1);
+        let mut other = make("other.invalid")?;
+        other.inherit(&browser);
+        assert!(other.download_list().is_empty() && !other.show_hidden());
+        browser.clear_list();
+        assert!(browser.download_list_event().is_none());
         Ok(())
     }
 

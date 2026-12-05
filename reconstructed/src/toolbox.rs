@@ -409,9 +409,10 @@ impl Toolbox {
                             return Err(error("Mapaanmaak hoort bij een bevestigd mapuploadplan"));
                         }
                         RemoteAction::Upload => one()?,
-                        RemoteAction::Download => named(&self.local_name)?,
+                        RemoteAction::Download | RemoteAction::Resume => named(&self.local_name)?,
                         RemoteAction::List | RemoteAction::Browse => other.to_path_buf(),
                     },
+                    transfer: Default::default(),
                 }),
                 true,
             ),
@@ -528,8 +529,9 @@ impl Toolbox {
                     if self.protocol != Protocol::Sftp { ui.checkbox(&mut self.use_netrc, "Gebruik mijn ~/.netrc voor authenticatie (anders anoniem)"); }
                     if self.protocol == Protocol::Ftps { ui.label("Eigen vertrouwde CA-bundel (absoluut PEM-pad, max. 1 MiB; leeg = systeemvertrouwen):"); ui.text_edit_singleline(&mut self.ca_file); ui.small("Certificaat- en hostnaamcontrole blijven aan. Alleen een CA kiezen die je zelf vertrouwt."); }
                     ui.label("Absoluut extern pad (voor lijst: map eindigend op /):"); ui.text_edit_singleline(&mut self.remote);
-                    ui.horizontal(|ui| { ui.selectable_value(&mut self.remote_action, RemoteAction::List, "Lijst"); ui.selectable_value(&mut self.remote_action, RemoteAction::Browse, "Bladeren"); ui.selectable_value(&mut self.remote_action, RemoteAction::Download, "Download"); ui.selectable_value(&mut self.remote_action, RemoteAction::Upload, "Upload"); });
+                    ui.horizontal(|ui| { ui.selectable_value(&mut self.remote_action, RemoteAction::List, "Lijst"); ui.selectable_value(&mut self.remote_action, RemoteAction::Browse, "Bladeren"); ui.selectable_value(&mut self.remote_action, RemoteAction::Download, "Download"); ui.selectable_value(&mut self.remote_action, RemoteAction::Upload, "Upload"); ui.selectable_value(&mut self.remote_action, RemoteAction::Resume, "Hervatten"); });
                     if self.remote_action == RemoteAction::Download { ui.label("Nieuwe lokale bestandsnaam in het andere paneel:"); ui.text_edit_singleline(&mut self.local_name); }
+                    if self.remote_action == RemoteAction::Resume { ui.label("Bestaand, kleiner gedeeltelijk bestand in het andere paneel (wordt aangevuld; groter/gelijk wordt geweigerd):"); ui.text_edit_singleline(&mut self.local_name); }
                     ui.label("SFTP gebruikt bestaande SSH-sleutels/agent en known_hosts; onbekende hosts worden geweigerd. FTP(S) gebruikt alleen na aanvinken ~/.netrc; anders anoniem. Vernier bewaart geen wachtwoorden.");
                     ui.colored_label(egui::Color32::YELLOW, "Upload: lokale momentopname → serverstaging → hernoemen. Kan bestaand doel/rechten vervangen; server bepaalt rechten van staging. Bij fouten mogelijk achtergebleven staging of onzekere publicatie. FTP is onversleuteld; externe opdracht maximaal 120 seconden.");
                 }
@@ -683,6 +685,15 @@ mod tests {
             panic!("Expected remote listing")
         };
         assert!(remote.action == RemoteAction::List);
+        toolbox.remote_action = RemoteAction::Resume;
+        toolbox.remote = "/pub/big.bin".into();
+        toolbox.local_name = "partial.bin".into();
+        let (work, confirmation) = toolbox.build(temp.path(), temp.path(), &[], None)?;
+        let Work::Remote(remote) = work else {
+            panic!("Expected resume")
+        };
+        assert!(confirmation && remote.action == RemoteAction::Resume);
+        assert_eq!(remote.local, temp.path().join("partial.bin"));
         toolbox.profile_name = "unsafe".into();
         toolbox.server = "user:password@host".into();
         assert!(toolbox.save_profile().is_err());

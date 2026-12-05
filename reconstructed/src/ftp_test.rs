@@ -84,6 +84,7 @@ fn ftps_validates_certificate_hostname_and_encrypted_roundtrip() -> io::Result<(
         path: "/pub/é + TLS.bin".into(),
         action: RemoteAction::Upload,
         local: upload,
+        transfer: Default::default(),
     };
     tools::remote(&remote, &[], &c)?;
     assert_eq!(fs::read(root.join("pub/é + TLS.bin"))?, bytes);
@@ -1517,6 +1518,7 @@ fn ftp_upload_download_list_failed_download_and_tls_refusal() -> io::Result<()> 
         path: "/data space#.bin".into(),
         action: RemoteAction::Upload,
         local: source.clone(),
+        transfer: Default::default(),
     };
     let c = Control::default();
     tools::remote(&remote, &[], &c)?;
@@ -1551,5 +1553,151 @@ fn ftp_upload_download_list_failed_download_and_tls_refusal() -> io::Result<()> 
         2,
         "No partial temporary download remains"
     );
+    Ok(())
+}
+
+#[test]
+fn ftp_commands_hidden_ascii_resume_and_download_list() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().join("server");
+    for dir in ["login", "pub/sub", "ascii", "resume"] {
+        fs::create_dir_all(root.join(dir))?;
+    }
+    let (cert, key, config) = (
+        temp.path().join("cert.pem"),
+        temp.path().join("key.pem"),
+        temp.path().join("cert.conf"),
+    );
+    fs::write(
+        &config,
+        "[req]\ndistinguished_name=dn\nx509_extensions=extensions\nprompt=no\n[dn]\nCN=Vernier-test\n[extensions]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,digitalSignature,keyEncipherment,keyCertSign\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:127.0.0.1\n",
+    )?;
+    let c = Control::default();
+    let mut openssl = std::process::Command::new("/usr/bin/openssl");
+    openssl
+        .args([
+            "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-sha256", "-config",
+        ])
+        .arg(&config)
+        .arg("-keyout")
+        .arg(&key)
+        .arg("-out")
+        .arg(&cert);
+    tools::command(openssl, &[], &c)?;
+    let (_server, port) = tls_fixture(&root, &cert, &key, &temp.path().join("port"))?;
+    let base = Remote {
+        protocol: Protocol::Ftps,
+        server: "127.0.0.1".into(),
+        port: Some(port),
+        use_netrc: false,
+        ca_file: Some(cert.clone()),
+        path: "/pub/".into(),
+        action: RemoteAction::Browse,
+        local: Default::default(),
+        transfer: Default::default(),
+    };
+
+    // Hidden entries: listed by MLSD, hidden in the view by default, always in plans.
+    fs::write(root.join("pub/a.txt"), "alpha")?;
+    fs::write(root.join("pub/.hidden.txt"), "hidden")?;
+    fs::write(root.join("pub/sub/b.txt"), "beta")?;
+    fs::write(root.join("pub/sub/a.txt"), "other alpha")?;
+    let mut browser = crate::remote_browser::Browser::load(base.clone(), &c)?;
+    assert!(browser.entries.iter().any(|e| e.name == ".hidden.txt"));
+    browser.select_visible();
+    assert_eq!(browser.add_selection_to_list(), 1); // a.txt; the folder is not a list item.
+    assert_eq!(browser.add_selection_to_list(), 0); // Deduplicated.
+    browser.toggle_hidden();
+    assert!(browser.show_hidden());
+    browser.select_visible();
+    assert_eq!(browser.add_selection_to_list(), 1); // .hidden.txt
+    let mut sub = base.clone();
+    sub.path = "/pub/sub/".into();
+    let mut child = crate::remote_browser::Browser::load(sub, &c)?;
+    child.inherit(&browser);
+    assert!(child.show_hidden() && child.download_list().len() == 2);
+    child.select_visible();
+    assert_eq!(child.add_selection_to_list(), 2); // Same name a.txt in another map is a new item.
+    let mut list: Vec<_> = child.download_list().to_vec();
+    let target = temp.path().join("list-out");
+    let mut planned = base.clone();
+    planned.local = target.clone();
+    // Flat target: duplicate names are refused before any transfer.
+    assert!(crate::remote_tree::plan_list(planned.clone(), list.clone(), &[], &c).is_err());
+    list.retain(|(directory, entry)| !(directory == "/pub/sub/" && entry.name == "a.txt"));
+    let Some(crate::remote_browser::Event::DownloadList(_, name)) = child.download_list_event()
+    else {
+        panic!("download list event");
+    };
+    assert_eq!(name, "downloadlijst");
+    let plan = crate::remote_tree::plan_list(planned, list, &[], &c)?;
+    assert!(plan.summary().starts_with("DOWNLOADLIJST: 3 bestanden"));
+    assert!(!target.exists());
+    crate::remote_tree::download(&plan, &[], &c)?;
+    assert_eq!(fs::read_to_string(target.join("a.txt"))?, "alpha");
+    assert_eq!(fs::read_to_string(target.join(".hidden.txt"))?, "hidden");
+    assert_eq!(fs::read_to_string(target.join("b.txt"))?, "beta");
+    assert_eq!(fs::read_dir(&target)?.count(), 3);
+
+    // ASCII: the fixture sends CRLF in TYPE A; curl stores local LF line endings.
+    let crlf = b"one\r\ntwo\r\n";
+    fs::write(root.join("ascii/text.txt"), crlf)?;
+    fs::write(root.join("ascii/data.bin"), crlf)?;
+    let download = |name: &str, mode: tools::TransferMode, local: &str| -> io::Result<Vec<u8>> {
+        let mut remote = base.clone();
+        remote.path = format!("/ascii/{name}");
+        remote.action = RemoteAction::Download;
+        remote.local = temp.path().join(local);
+        remote.transfer.mode = mode;
+        tools::remote(&remote, &[], &c)?;
+        fs::read(&remote.local)
+    };
+    use tools::TransferMode::{Ascii, Auto, Binary};
+    assert_eq!(download("text.txt", Binary, "binary.txt")?, crlf);
+    assert_eq!(download("text.txt", Ascii, "ascii.txt")?, b"one\ntwo\n");
+    assert_eq!(download("text.txt", Auto, "auto.txt")?, b"one\ntwo\n");
+    assert_eq!(download("data.bin", Auto, "auto.bin")?, crlf);
+    // Bounded previews keep their exact size check by staying binary.
+    let mut ascii_browser = base.clone();
+    ascii_browser.path = "/ascii/".into();
+    ascii_browser.transfer.mode = Ascii;
+    let ascii_browser = crate::remote_browser::Browser::load(ascii_browser, &c)?;
+    let entry = ascii_browser
+        .entries
+        .iter()
+        .find(|e| e.name == "text.txt")
+        .unwrap();
+    assert!(crate::remote_browser::preview(&ascii_browser.remote, entry, &c).is_ok());
+
+    // Resume: append only to a strictly smaller regular partial; verify sizes afterwards.
+    let payload: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+    fs::write(root.join("resume/big.bin"), &payload)?;
+    let partial = temp.path().join("partial.bin");
+    fs::write(&partial, [0xAA; 1234])?; // Distinct prefix proves REST appended, not re-downloaded.
+    let mut resume = base.clone();
+    resume.path = "/resume/big.bin".into();
+    resume.action = RemoteAction::Resume;
+    resume.local = partial.clone();
+    resume.transfer.mode = Ascii; // Ignored: REST offsets are binary.
+    tools::remote(&resume, &[], &c)?;
+    let mut expected = vec![0xAA; 1234];
+    expected.extend_from_slice(&payload[1234..]);
+    assert_eq!(fs::read(&partial)?, expected);
+    assert!(tools::remote(&resume, &[], &c).is_err()); // Equal size: refused.
+    assert_eq!(fs::read(&partial)?, expected);
+    let unrelated = temp.path().join("unrelated.bin");
+    fs::write(&unrelated, vec![7u8; 200_000])?;
+    resume.local = unrelated.clone();
+    assert!(tools::remote(&resume, &[], &c).is_err()); // Larger: refused, never truncated.
+    assert_eq!(fs::read(&unrelated)?, vec![7u8; 200_000]);
+    resume.local = temp.path().join("missing.bin");
+    assert!(tools::remote(&resume, &[], &c).is_err());
+    assert!(!resume.local.exists());
+    let link = temp.path().join("link.bin");
+    std::os::unix::fs::symlink(&unrelated, &link)?;
+    resume.local = link;
+    assert!(tools::remote(&resume, &[], &c).is_err());
+    resume.path = "/resume/".into();
+    assert!(tools::validate_remote(&resume).is_err());
     Ok(())
 }
