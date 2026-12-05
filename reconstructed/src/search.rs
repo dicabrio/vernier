@@ -22,6 +22,8 @@ pub struct Options {
     pub max_size: Option<u64>,
     pub after: Option<SystemTime>,
     pub before: Option<SystemTime>,
+    /// Also search member names (and contents) inside supported archives.
+    pub archives: bool,
 }
 
 pub fn date(value: &str, end_exclusive: bool) -> io::Result<Option<SystemTime>> {
@@ -171,10 +173,28 @@ pub fn run(
     .map_err(|e| error(format!("Ongeldige/te complexe inhoudsregex: {e}")))?;
     let mut paths = Vec::new();
     let mut skipped = 0;
+    let mut members: Vec<String> = Vec::new();
+    let mut unreadable = 0;
     for path in ops::walk(root, c)? {
         c.check()?;
         c.status(format!("Zoeken: {}", path.display()));
         c.items.fetch_add(1, Ordering::Relaxed);
+        if options.archives && crate::archive::supported(&path) && fs::symlink_metadata(&path)?.is_file() {
+            match archive_hits(&path, &names, name.is_empty(), &contents, content, options, &mut skipped, c) {
+                Ok(hits) if !hits.is_empty() => {
+                    members.extend(hits.iter().map(|m| format!("{} → {m}", path.display())));
+                    if !paths.contains(&path) {
+                        paths.push(path.clone());
+                    }
+                }
+                Ok(_) => {}
+                Err(e) if c.check().is_err() => return Err(e),
+                Err(_) => unreadable += 1,
+            }
+            if members.len() >= 10_000 {
+                break;
+            }
+        }
         if !name.is_empty()
             && !names.is_match(&path.file_name().unwrap_or_default().to_string_lossy())
         {
@@ -209,19 +229,78 @@ pub fn run(
                 }
             }
         }
-        paths.push(path);
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
         if paths.len() == 10_000 {
             break;
         }
     }
+    let archive_report = if options.archives {
+        format!(
+            "\n\nIn archieven: {} treffers{}; {} archieven niet leesbaar (versleuteld/niet ondersteund/te groot). Datumfilters gelden niet voor archiefleden.\n{}",
+            members.len(),
+            if members.len() >= 10_000 { " (afgekapt op 10.000)" } else { "" },
+            unreadable,
+            members.join("\n")
+        )
+    } else {
+        String::new()
+    };
     Ok((
         format!(
             "{} resultaten (maximaal 10.000). Grootte: gewone bestanden, bytes inclusief grenzen; wijzigingsdatum: UTC. Letterlijke naam/wildcards zijn hoofdletterongevoelig; regex standaard hoofdlettergevoelig, gebruik (?i) indien gewenst. Inhoud is standaard letterlijk/hoofdlettergevoelig. {} bestanden NIET op regexinhoud onderzocht wegens de limiet van 16 MiB. Geen globale snapshot; links worden niet gevolgd.",
             paths.len(),
             skipped
-        ),
+        ) + &archive_report,
         paths,
     ))
+}
+
+/// Matching member paths inside one archive. Encrypted or >16 MiB members count as skipped for content.
+#[allow(clippy::too_many_arguments)]
+fn archive_hits(
+    path: &Path,
+    names: &regex::Regex,
+    any_name: bool,
+    contents: &regex::bytes::Regex,
+    content: &str,
+    options: &Options,
+    skipped: &mut usize,
+    c: &Control,
+) -> io::Result<Vec<String>> {
+    let browser = crate::archive::Browser::load(path, c)?;
+    if options.after.is_some() || options.before.is_some() {
+        return Ok(vec![]);
+    }
+    let mut hits = vec![];
+    for entry in browser.entries() {
+        c.check()?;
+        if entry.directory
+            || !(any_name || names.is_match(&entry.path.file_name().unwrap_or_default().to_string_lossy()))
+            || options.min_size.is_some_and(|min| entry.size < min)
+            || options.max_size.is_some_and(|max| entry.size > max)
+        {
+            continue;
+        }
+        if !content.is_empty() {
+            if entry.encrypted || entry.size > 16 * 1024 * 1024 {
+                *skipped += 1;
+                continue;
+            }
+            let (_temporary, file) = crate::archive::materialize(&browser.source, entry, c)?;
+            match content_matches(&file, contents, content.len(), options.content_regex, c)? {
+                Some(true) => {}
+                Some(false) => continue,
+                None => {
+                    *skipped += 1;
+                    continue;
+                }
+            }
+        }
+        hits.push(entry.path.display().to_string());
+    }
+    Ok(hits)
 }
 
 #[cfg(test)]
@@ -303,6 +382,18 @@ mod tests {
         )?;
         assert!(found.is_empty());
         assert!(report.contains("1 bestanden NIET"));
+        // Names and contents inside archives.
+        let inner = temp.path().join("binnen.md");
+        fs::write(&inner, "geheim woord")?;
+        let zip = temp.path().join("pak.zip");
+        crate::tools::zip_create(std::slice::from_ref(&inner), &zip, &[], &Control::default(), None)?;
+        fs::remove_file(&inner)?;
+        let options = Options { archives: true, ..Default::default() };
+        let (report, found) = run(temp.path(), "*.md", Pattern::Wildcard, "woord", &options, &Control::default())?;
+        assert_eq!(found, vec![zip.clone()]);
+        assert!(report.contains("pak.zip → binnen.md"), "{report}");
+        let (_, found) = run(temp.path(), "*.md", Pattern::Wildcard, "afwezig", &options, &Control::default())?;
+        assert!(found.is_empty());
         Ok(())
     }
 }

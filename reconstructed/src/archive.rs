@@ -610,7 +610,7 @@ pub fn nested(source: &Source, entry: &Entry, control: &Control) -> io::Result<B
     Ok(browser)
 }
 
-fn materialize(
+pub(crate) fn materialize(
     source: &Source,
     entry: &Entry,
     control: &Control,

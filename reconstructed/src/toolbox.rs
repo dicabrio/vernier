@@ -25,6 +25,7 @@ pub struct Toolbox {
     name: String,
     pattern: crate::search::Pattern,
     content_regex: bool,
+    search_archives: bool,
     min_size: String,
     max_size: String,
     after: String,
@@ -71,6 +72,7 @@ impl Default for Toolbox {
             name: String::new(),
             pattern: crate::search::Pattern::Literal,
             content_regex: false,
+            search_archives: false,
             min_size: String::new(),
             max_size: String::new(),
             after: String::new(),
@@ -220,6 +222,7 @@ impl Toolbox {
                         pattern: self.pattern,
                         options: crate::search::Options {
                             content_regex: self.content_regex,
+                            archives: self.search_archives,
                             min_size: if self.min_size.is_empty() {
                                 None
                             } else {
@@ -465,6 +468,7 @@ impl Toolbox {
                     ui.horizontal(|ui| { ui.radio_value(&mut self.pattern, crate::search::Pattern::Literal, "Letterlijk deel"); ui.radio_value(&mut self.pattern, crate::search::Pattern::Wildcard, "* / ? (volledige naam)"); ui.radio_value(&mut self.pattern, crate::search::Pattern::Regex, "Regex"); });
                     ui.small("Naamdeel/wildcards zijn hoofdletterongevoelig. Regex standaard hoofdlettergevoelig; (?i) negeert hoofdletters, ^ en $ begrenzen de naam.");
                     ui.label("Inhoud (optioneel):"); ui.text_edit_singleline(&mut self.content);
+                    ui.checkbox(&mut self.search_archives, "Ook in archieven zoeken (ZIP/TAR/7z/RAR/ISO/…; namen en inhoud, leden ≤16 MiB)");
                     ui.checkbox(&mut self.content_regex, "Inhoud is regex (max. 16 MiB per bestand; grotere bestanden worden als niet onderzocht gerapporteerd)");
                     ui.label("Minimum / maximum bestandsgrootte in bytes (leeg = geen grens):"); ui.horizontal(|ui| { ui.text_edit_singleline(&mut self.min_size); ui.text_edit_singleline(&mut self.max_size); });
                     ui.label("Gewijzigd vanaf / tot en met YYYY-MM-DD (UTC; leeg = geen grens):"); ui.horizontal(|ui| { ui.text_edit_singleline(&mut self.after); ui.text_edit_singleline(&mut self.before); });
