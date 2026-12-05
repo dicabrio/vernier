@@ -175,8 +175,11 @@ fn read_crc_file(path: &Path) -> io::Result<CrcInfo> {
     if meta.len() > 64 * 1024 {
         return Err(error("CRC-bestand groter dan 64 KiB"));
     }
-    let mut text = String::new();
-    file.take(64 * 1024).read_to_string(&mut text)?;
+    let mut bytes = Vec::new();
+    file.take(64 * 1024).read_to_end(&mut bytes)?;
+    // Lossy: TC may write the name in a legacy code page; size/crc32 are ASCII either way.
+    let text = String::from_utf8_lossy(&bytes);
+    let text = text.trim_start_matches('\u{feff}');
     let mut info = CrcInfo {
         filename: None,
         size: None,

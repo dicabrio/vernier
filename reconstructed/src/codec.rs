@@ -390,7 +390,7 @@ fn decode_mime(all: &[&[u8]], c: &Control) -> io::Result<Vec<(Option<String>, Ve
         let filename = get("Content-Disposition")
             .and_then(|v| header_param(&v, "filename"))
             .or_else(|| get("Content-Type").and_then(|v| header_param(&v, "name")));
-        i += 1;
+        i = (i + 1).min(all.len());
         let start = i;
         while i < all.len() && !all[i].trim_ascii().is_empty() && !all[i].starts_with(b"--") {
             i += 1;
@@ -724,6 +724,16 @@ mod tests {
         fs::write(&uue, "begin 644 /tmp/../../evil\n#86)C\n`\nend\n")?;
         assert_eq!(decode(&uue, &out, &[], &c)?, vec![out.join("evil")]);
         assert_eq!(fs::read(out.join("evil"))?, b"abc");
+        // Hand-derived xxencode vector: "abc" → length '1', then 24,22,9,35 → "MK7X".
+        let xxe = src.join("hand.xxe");
+        fs::write(&xxe, "begin 644 hand\n1MK7X\n+\nend\n")?;
+        assert_eq!(decode(&xxe, &out, &[], &c)?, vec![out.join("hand")]);
+        assert_eq!(fs::read(out.join("hand"))?, b"abc");
+        // A header block that runs to EOF must not panic.
+        let eof = src.join("eof.eml");
+        fs::write(&eof, "Content-Transfer-Encoding: base64")?;
+        assert_eq!(decode(&eof, &out, &[], &c)?, vec![out.join("eof")]);
+        assert_eq!(fs::read(out.join("eof"))?, b"");
         // Duplicate names and protected destinations write nothing.
         let dup = src.join("dubbel.uue");
         fs::write(
