@@ -9,6 +9,9 @@ pub fn command(executable: &Path, selected: &Path) -> io::Result<Command> {
 pub fn archive_command(private_root: &Path) -> io::Result<Command> {
     scoped_command(Path::new("/usr/bin/tar"), private_root, true)
 }
+pub fn decompress_command(private_root: &Path) -> io::Result<Command> {
+    scoped_command(Path::new("/usr/bin/gzip"), private_root, true)
+}
 fn scoped_command(executable: &Path, selected: &Path, writable: bool) -> io::Result<Command> {
     let executable = executable.canonicalize()?;
     let selected = selected.canonicalize()?;

@@ -597,3 +597,146 @@ fn seven_nested_archives_keep_snapshot_and_provenance() -> io::Result<()> {
     assert!(!snapshot.exists());
     Ok(())
 }
+
+#[test]
+fn seven_aes_read_browser_preview_extract_and_refusals() -> io::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let c = Control::default();
+    const KEY: &str = "public 7z fixture key";
+    let write = |path: &Path, encrypt_header: bool| -> io::Result<()> {
+        let mut writer = ArchiveWriter::new(fs::File::create(path)?).map_err(io::Error::other)?;
+        writer.set_encrypt_header(encrypt_header);
+        writer.set_content_methods(vec![
+            sevenz_rust2::encoder_options::AesEncoderOptions::new(KEY.into()).into(),
+            sevenz_rust2::encoder_options::Lzma2Options::from_level(1).into(),
+        ]);
+        for (name, data) in [("dir/secret.txt", &b"geheim"[..]), ("dir/zero", b"")] {
+            writer
+                .push_archive_entry(ArchiveEntry::new_file(name), Some(data))
+                .map_err(io::Error::other)?;
+        }
+        writer.finish()?;
+        Ok(())
+    };
+    let path = temp.path().join("secret.7z");
+    write(&path, false)?;
+    let mut browser = archive::Browser::load(&path, &c)?;
+    assert!(browser.encrypted());
+    let entry = browser
+        .entries()
+        .into_iter()
+        .find(|e| e.path == Path::new("dir/secret.txt"))
+        .unwrap()
+        .clone();
+    assert!(entry.encrypted && entry.size == 6);
+    assert!(archive::preview(&browser.source, &entry, &c).is_err());
+    let out = temp.path().join("full");
+    assert!(
+        crate::work::run(
+            crate::work::Work::SevenExtract(path.clone(), out.clone()),
+            &[],
+            &c
+        )
+        .is_err()
+    );
+    assert!(!out.exists());
+    browser.source.password = Some(tools::ZipPassword::new("wrong fixture key")?);
+    let error = extract_selected(
+        &browser.source,
+        &browser.root_paths(),
+        &temp.path().join("wrong"),
+        &[],
+        &c,
+        MEMBER,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("wachtwoord"), "{error}");
+    assert!(!temp.path().join("wrong").exists());
+    browser.source.password = Some(tools::ZipPassword::new(KEY)?);
+    archive::preview(&browser.source, &entry, &c)?;
+    let selected = temp.path().join("selected");
+    extract_selected(
+        &browser.source,
+        &browser.root_paths(),
+        &selected,
+        &[],
+        &c,
+        MEMBER,
+    )?;
+    assert_eq!(fs::read(selected.join("dir/secret.txt"))?, b"geheim");
+    assert_eq!(fs::metadata(selected.join("dir/zero"))?.len(), 0);
+    // No silent decryption: plain TAR/7z/ZIP copies are refused, a keyed ZIP copy works.
+    for name in ["plain.tar", "plain.7z", "plain.zip"] {
+        assert!(
+            crate::archive_edit::create_edited(
+                &browser.source,
+                &crate::archive_edit::Edit::Convert,
+                &temp.path().join(name),
+                None,
+                &[],
+                &c
+            )
+            .is_err()
+        );
+    }
+    let zip_key = tools::ZipPassword::new("new zip output key")?;
+    let zip = temp.path().join("copy.zip");
+    crate::archive_edit::create_edited(
+        &browser.source,
+        &crate::archive_edit::Edit::Convert,
+        &zip,
+        Some(&zip_key),
+        &[],
+        &c,
+    )?;
+    let mut copy = archive::Browser::load(&zip, &c)?;
+    assert!(copy.encrypted());
+    copy.source.password = Some(zip_key);
+    let secret = copy
+        .entries()
+        .into_iter()
+        .find(|e| e.path == Path::new("dir/secret.txt"))
+        .unwrap()
+        .clone();
+    archive::preview(&copy.source, &secret, &c)?;
+    // Nested inside a ZIP: the child browser asks for its own key.
+    let outer = temp.path().join("outer.zip");
+    tools::zip_create(std::slice::from_ref(&path), &outer, &[], &c, None)?;
+    let parent = archive::Browser::load(&outer, &c)?;
+    let child = archive::nested(&parent.source, parent.entries()[0], &c)?;
+    assert!(child.encrypted());
+    // Encrypted names (7z -mhe) are refused with a clear message.
+    let hidden = temp.path().join("hidden.7z");
+    write(&hidden, true)?;
+    let error = archive::Browser::load(&hidden, &c)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(error.contains("versleutelde bestandsnamen"), "{error}");
+    // Interoperability with 7-Zip itself when installed.
+    let seven = Path::new("/opt/homebrew/bin/7zz");
+    if seven.exists() {
+        let native = temp.path().join("native.7z");
+        let output = std::process::Command::new(seven)
+            .args(["a", "-bd", "-mhe=off", &format!("-p{KEY}")])
+            .arg(&native)
+            .arg(&selected)
+            .output()?;
+        assert!(output.status.success());
+        let mut browser = archive::Browser::load(&native, &c)?;
+        assert!(browser.encrypted());
+        browser.source.password = Some(tools::ZipPassword::new(KEY)?);
+        let out = temp.path().join("native-out");
+        extract_selected(
+            &browser.source,
+            &browser.root_paths(),
+            &out,
+            &[],
+            &c,
+            MEMBER,
+        )?;
+        assert_eq!(fs::read(out.join("selected/dir/secret.txt"))?, b"geheim");
+    }
+    Ok(())
+}

@@ -1,4 +1,5 @@
-//! RAR4 -> private TAR using macOS libarchive; never extract with the native tool.
+//! Read-only RAR4/RAR5, ISO, CAB, LHA, XAR/PKG, CPIO and gz/bz2/xz/lzma streams -> private TAR
+//! via sandboxed macOS libarchive (bsdtar) or Apple gzip; never extract with the native tool.
 use crate::{
     archive, files,
     operations::{Control, FileVersion, error, file_version},
@@ -14,24 +15,101 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const MEMBER: u64 = 512 * 1024 * 1024;
+const TOTAL: u64 = 4 * 1024 * 1024 * 1024;
+const ENCRYPTED: &str =
+    "Versleutelde RAR wordt niet ondersteund (de macOS-lezer kent geen RAR-wachtwoorden)";
+const VOLUMES: &str = "RAR-volumes (.partN.rar) worden niet ondersteund";
+
+#[derive(Clone, Copy)]
+enum Route {
+    /// Archive formats read by libarchive (bsdtar) inside the sandbox.
+    Libarchive,
+    /// Compressed TAR: sandboxed Apple gzip decompresses, our TAR validator reads the result.
+    Tar,
+    /// One compressed file: decompressed, then wrapped as a single TAR member.
+    Stream,
+}
+fn route(path: &Path) -> Option<Route> {
+    let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    let ends = |suffixes: &[&str]| suffixes.iter().any(|s| name.ends_with(s));
+    if tar_archive::supported(path) {
+        None
+    } else if ends(&[".tbz", ".tbz2", ".tar.bz2", ".txz", ".tar.xz"]) {
+        Some(Route::Tar)
+    } else if ends(&[".gz", ".bz2", ".xz", ".lzma"]) {
+        Some(Route::Stream)
+    } else if ends(&[
+        ".rar", ".iso", ".cab", ".lha", ".lzh", ".xar", ".pkg", ".cpio",
+    ]) {
+        Some(Route::Libarchive)
+    } else {
+        None
+    }
+}
+/// Read-only formats of this module; every caller treats them as "native route, no output".
 pub fn supported(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("rar"))
+    route(path).is_some()
 }
 fn version(path: &Path, expected: FileVersion) -> io::Result<()> {
     if file_version(&fs::symlink_metadata(path)?) != expected {
-        return Err(error("RAR-bron gewijzigd"));
+        return Err(error("Archiefbron gewijzigd"));
     }
     Ok(())
 }
-// ponytail: reject unsupported RAR generations/records instead of guessing their budgets.
+// Pin the container by magic bytes: libarchive would otherwise bid mtree on arbitrary text,
+// and mtree specs pull file content from disk paths.
+fn magic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let name = path.to_string_lossy().to_ascii_lowercase();
+    let ends = |suffixes: &[&str]| suffixes.iter().any(|s| name.ends_with(s));
+    let ok = if ends(&[".rar"]) {
+        bytes.starts_with(b"Rar!\x1a\x07\x00") || bytes.starts_with(b"Rar!\x1a\x07\x01\x00")
+    } else if ends(&[".iso"]) {
+        bytes.get(0x8001..0x8006) == Some(b"CD001")
+    } else if ends(&[".cab"]) {
+        bytes.starts_with(b"MSCF")
+    } else if ends(&[".lha", ".lzh"]) {
+        bytes.len() > 21
+            && bytes[2] == b'-'
+            && matches!(&bytes[3..5], b"lh" | b"lz")
+            && bytes[6] == b'-'
+    } else if ends(&[".xar", ".pkg"]) {
+        bytes.starts_with(b"xar!")
+    } else if ends(&[".cpio"]) {
+        [
+            &b"070707"[..],
+            b"070701",
+            b"070702",
+            b"\xc7\x71",
+            b"\x71\xc7",
+        ]
+        .iter()
+        .any(|m| bytes.starts_with(m))
+    } else if ends(&[".gz"]) {
+        bytes.starts_with(b"\x1f\x8b")
+    } else if ends(&[".bz2", ".tbz", ".tbz2"]) {
+        bytes.starts_with(b"BZh")
+    } else if ends(&[".xz", ".txz"]) {
+        bytes.starts_with(b"\xfd7zXZ\x00")
+    } else if ends(&[".lzma"]) {
+        bytes.len() >= 13 && bytes[0] < 225
+    } else {
+        false
+    };
+    if !ok {
+        return Err(error(
+            "Bestandsinhoud past niet bij de extensie; ander formaat geweigerd",
+        ));
+    }
+    Ok(())
+}
+// shortcut: reject unknown RAR4 records instead of guessing their budgets.
 fn preflight(bytes: &[u8], c: &Control) -> io::Result<u64> {
     if !bytes.starts_with(b"Rar!\x1a\x07\x00") {
-        return Err(error("Alleen RAR4; geen RAR5, SFX of volumes"));
+        return Err(error("Geen RAR4-signatuur"));
     }
     let mut position = 7;
     let mut main = false;
-    let mut ended = false;
     let mut count = 0;
     let mut total = 0u64;
     while position < bytes.len() {
@@ -52,39 +130,59 @@ fn preflight(bytes: &[u8], c: &Control) -> io::Result<u64> {
         }
         position += size;
         match base[2] {
-            0x73 if !main && size == 13 && flags & !0x10 == 0 => {
+            0x73 if !main && size >= 13 => {
+                if flags & 0x80 != 0 {
+                    return Err(error(ENCRYPTED));
+                }
+                if flags & 0x101 != 0 {
+                    return Err(error(VOLUMES));
+                }
                 main = true;
             }
-            0x74 if main && size >= 32 => {
-                count += 1;
+            kind @ (0x74 | 0x7a) if main && size >= 32 => {
+                if flags & 0x404 != 0 {
+                    return Err(error(ENCRYPTED));
+                }
+                if flags & 0x3 != 0 {
+                    return Err(error(VOLUMES));
+                }
+                if flags & 0x10 != 0 {
+                    return Err(error(
+                        "Solid RAR4 wordt niet ondersteund door de macOS-lezer (RAR5-solid wel)",
+                    ));
+                }
                 let packed = u32::from_le_bytes(header[7..11].try_into().unwrap()) as usize;
                 let unpacked = u32::from_le_bytes(header[11..15].try_into().unwrap()) as u64;
                 let names = u16::from_le_bytes([header[26], header[27]]) as usize;
                 let attributes = u32::from_le_bytes(header[28..32].try_into().unwrap());
+                if flags & 0x8000 == 0 || flags & 0x100 != 0 || names == 0 || 32 + names > size {
+                    return Err(error("RAR: ongeldige of 64-bits bestandsheader"));
+                }
+                let data = bytes
+                    .get(position..position + packed)
+                    .ok_or_else(|| error("Afgebroken RAR-inhoud"))?;
+                position += packed;
+                if kind == 0x7a {
+                    continue; // Service record (comment, recovery record): never extracted.
+                }
+                count += 1;
                 total = total.saturating_add(unpacked);
                 let directory = flags & 0xe0 == 0xe0;
                 if (directory && (packed != 0 || unpacked != 0))
-                    || flags & 0x8000 == 0
-                    || flags & (0x7 | 0x10 | 0x100 | 0x400) != 0
                     || header[24] > 29
                     || !(0x30..=0x35).contains(&header[25])
-                    || names == 0
                     || names > 4096
-                    || 32 + names > size
                     || count > 100_000
-                    || unpacked > 512 * 1024 * 1024
-                    || total > 4 * 1024 * 1024 * 1024
+                    || unpacked > MEMBER
+                    || total > TOTAL
                     || (header[15] == 3
                         && ![0, 0o040000, 0o100000].contains(&(attributes & 0o170000)))
                     || (header[15] != 3 && attributes & 0x400 != 0)
                 {
                     return Err(error(
-                        "RAR: encryptie/volumes/links/type/versie of groottebudget niet ondersteund",
+                        "RAR: links/type/versie of groottebudget niet ondersteund",
                     ));
                 }
-                let data = bytes
-                    .get(position..position + packed)
-                    .ok_or_else(|| error("Afgebroken RAR-inhoud"))?;
                 if header[25] == 0x30
                     && (packed as u64 != unpacked
                         || crc32fast::hash(data)
@@ -92,49 +190,144 @@ fn preflight(bytes: &[u8], c: &Control) -> io::Result<u64> {
                 {
                     return Err(error("RAR-bestands-CRC/grootte onjuist"));
                 }
-                position += packed;
             }
-            0x7b if main && flags & !0x4000 == 0 && size == 7 && position == bytes.len() => {
-                ended = true;
+            0x7b if main => {
+                if flags & 0x1 != 0 {
+                    return Err(error(VOLUMES));
+                }
                 break;
             }
-            _ => return Err(error("Niet-ondersteunde RAR-header, encryptie of volume")),
+            _ => return Err(error("Niet-ondersteunde RAR-header")),
         }
     }
-    if !main || !ended {
-        return Err(error("RAR-hoofdheader of verplichte eindheader ontbreekt"));
+    if !main {
+        return Err(error("RAR-hoofdheader ontbreekt"));
     }
     Ok(total)
 }
-fn decode(path: &Path, expected: FileVersion, root: &Path, c: &Control) -> io::Result<PathBuf> {
-    c.check()?;
-    version(path, expected)?;
-    let file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
-    if !file.metadata()?.is_file() || file.metadata()?.len() > 32 * 1024 * 1024 {
-        return Err(error("RAR vereist een gewoon bestand van maximaal 32 MiB"));
+fn vint(bytes: &[u8], position: &mut usize) -> io::Result<u64> {
+    let mut value = 0u64;
+    for shift in (0..64).step_by(7) {
+        let byte = *bytes
+            .get(*position)
+            .ok_or_else(|| error("Afgebroken RAR5-header"))?;
+        *position += 1;
+        value |= u64::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            return Ok(value);
+        }
     }
-    let mut bytes = Vec::new();
-    (&file).take(32 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > 32 * 1024 * 1024 || file_version(&file.metadata()?) != expected {
-        return Err(error("RAR te groot of gewijzigd"));
+    Err(error("Ongeldig RAR5-getal"))
+}
+// libarchive 3.7.4 silently drops split members and copies encrypted RAR5 data as-is,
+// so volumes and encryption are refused here before bsdtar runs.
+fn preflight5(bytes: &[u8], c: &Control) -> io::Result<u64> {
+    if !bytes.starts_with(b"Rar!\x1a\x07\x01\x00") {
+        return Err(error("Geen RAR5-signatuur"));
     }
-    let limit = preflight(&bytes, c)? + 128 * 1024 * 1024;
-    let input = root.join("input.rar");
-    fs::write(&input, &bytes)?;
-    drop(bytes);
-    let output = root.join("decoded.tar");
-    let mut argument = std::ffi::OsString::from("@");
-    argument.push(&input);
-    let mut command = crate::sandbox::archive_command(root)?;
-    // -P preserves unsafe member names in the TAR, where our validator rejects them.
-    command
-        .args(["-c", "-P", "--format", "pax", "-f"])
-        .arg(&output)
-        .arg(argument)
-        .env_remove("TAR_OPTIONS");
+    let mut position = 8;
+    let mut main = false;
+    let mut count = 0;
+    let mut total = 0u64;
+    while position < bytes.len() {
+        c.check()?;
+        let crc = bytes
+            .get(position..position + 4)
+            .ok_or_else(|| error("Afgebroken RAR5-header"))?;
+        let crc = u32::from_le_bytes(crc.try_into().unwrap());
+        let mut p = position + 4;
+        let size = vint(bytes, &mut p)?;
+        if size == 0 || size > 2 * 1024 * 1024 {
+            return Err(error("Ongeldige RAR5-headerlengte"));
+        }
+        let end = p + size as usize;
+        let header = bytes
+            .get(position + 4..end)
+            .ok_or_else(|| error("Afgebroken RAR5-header"))?;
+        if crc32fast::hash(header) != crc {
+            return Err(error("RAR5-header-CRC onjuist"));
+        }
+        let block = &bytes[..end];
+        let kind = vint(block, &mut p)?;
+        let flags = vint(block, &mut p)?;
+        let extra = if flags & 1 != 0 {
+            vint(block, &mut p)?
+        } else {
+            0
+        };
+        let data = if flags & 2 != 0 {
+            vint(block, &mut p)?
+        } else {
+            0
+        };
+        if flags & 0x18 != 0 {
+            return Err(error(VOLUMES));
+        }
+        let extra_start = usize::try_from(extra)
+            .ok()
+            .and_then(|extra| end.checked_sub(extra))
+            .filter(|start| *start >= p)
+            .ok_or_else(|| error("Ongeldig RAR5-extragebied"))?;
+        match kind {
+            1 if !main => {
+                if vint(block, &mut p)? & 1 != 0 {
+                    return Err(error(VOLUMES));
+                }
+                main = true;
+            }
+            2 | 3 if main => {
+                let mut record = extra_start;
+                while record < end {
+                    let length = vint(block, &mut record)? as usize;
+                    let next = record
+                        .checked_add(length)
+                        .filter(|next| *next <= end && length > 0)
+                        .ok_or_else(|| error("Ongeldig RAR5-extrarecord"))?;
+                    match vint(block, &mut record)? {
+                        1 => return Err(error(ENCRYPTED)),
+                        5 => {
+                            return Err(error(
+                                "RAR-links (symlink/hardlink/bestandskopie) worden niet ondersteund",
+                            ));
+                        }
+                        _ => {}
+                    }
+                    record = next;
+                }
+                if kind == 2 {
+                    let file_flags = vint(block, &mut p)?;
+                    let unpacked = vint(block, &mut p)?;
+                    count += 1;
+                    total = total.saturating_add(unpacked);
+                    if file_flags & 8 != 0 || unpacked > MEMBER || total > TOTAL || count > 100_000
+                    {
+                        return Err(error(
+                            "RAR5: onbekende grootte of groottebudget overschreden",
+                        ));
+                    }
+                }
+            }
+            4 => return Err(error(ENCRYPTED)),
+            5 if main => {
+                if vint(block, &mut p)? & 1 != 0 {
+                    return Err(error(VOLUMES));
+                }
+                return Ok(total);
+            }
+            _ => return Err(error("Niet-ondersteunde RAR5-header")),
+        }
+        position = usize::try_from(data)
+            .ok()
+            .and_then(|data| end.checked_add(data))
+            .filter(|next| *next <= bytes.len())
+            .ok_or_else(|| error("Afgebroken RAR5-inhoud"))?;
+    }
+    if !main {
+        return Err(error("RAR5-hoofdheader ontbreekt"));
+    }
+    Ok(total)
+}
+fn limit_output(command: &mut std::process::Command, limit: u64) {
     unsafe {
         command.pre_exec(move || {
             let mut old: libc::rlimit = std::mem::zeroed();
@@ -152,12 +345,147 @@ fn decode(path: &Path, expected: FileVersion, root: &Path, c: &Control) -> io::R
             Ok(())
         });
     }
-    c.status("RAR4: native conversie naar private TAR; daarna volledige validatie");
-    let report = tools::command(command, &[], c)?;
-    if !report.trim().is_empty() {
-        return Err(error(format!(
-            "RAR-conversie gaf waarschuwingen; geweigerd: {report}"
-        )));
+}
+fn refuse(report: &str) -> io::Error {
+    if report.to_ascii_lowercase().contains("crypt") {
+        error("Versleuteld archief: de macOS-lezer ondersteunt geen wachtwoorden; geweigerd")
+    } else {
+        error(format!(
+            "Archiefconversie mislukt of gaf waarschuwingen; geweigerd: {report}"
+        ))
+    }
+}
+/// Sandboxed Apple gzip (gzip/bzip2/xz) or in-process bounded LZMA into `root/input`.
+fn decompress(bytes: Vec<u8>, root: &Path, limit: u64, c: &Control) -> io::Result<PathBuf> {
+    let output = root.join("input");
+    let suffix = if bytes.starts_with(b"\x1f\x8b") {
+        "gz"
+    } else if bytes.starts_with(b"BZh") {
+        "bz2"
+    } else if bytes.starts_with(b"\xfd7zXZ\x00") {
+        "xz"
+    } else {
+        c.status("LZMA uitpakken met 64 MiB decoderbudget");
+        let reader = lzma_rust2::LzmaReader::new_mem_limit(io::Cursor::new(bytes), 64 * 1024, None)
+            .map_err(|e| error(format!("Ongeldige LZMA-stroom: {e}")))?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&output)?;
+        let mut reader = Checked {
+            inner: reader,
+            control: c,
+        }
+        .take(limit + 1);
+        if io::copy(&mut reader, &mut file)? > limit {
+            return Err(error("Uitgepakte stroom groter dan toegestaan"));
+        }
+        return Ok(output);
+    };
+    let input = root.join(format!("input.{suffix}"));
+    fs::write(&input, &bytes)?;
+    drop(bytes);
+    let mut command = crate::sandbox::decompress_command(root)?;
+    command
+        .args(["-d", "-f", "--"])
+        .arg(&input)
+        .env_remove("GZIP");
+    limit_output(&mut command, limit);
+    c.status("Native decompressie in sandbox; daarna volledige validatie");
+    let report = tools::command(command, &[], c)
+        .map_err(|e| error(format!("Decompressie mislukt, corrupt of te groot: {e}")))?;
+    if !report.trim().is_empty() || !output.is_file() {
+        return Err(refuse(&report));
+    }
+    Ok(output)
+}
+struct Checked<'a, R> {
+    inner: R,
+    control: &'a Control,
+}
+impl<R: Read> Read for Checked<'_, R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        self.control.check()?;
+        self.inner
+            .read(out)
+            .map_err(|e| error(format!("Ongeldige LZMA-stroom: {e}")))
+    }
+}
+fn decode(path: &Path, expected: FileVersion, root: &Path, c: &Control) -> io::Result<PathBuf> {
+    c.check()?;
+    version(path, expected)?;
+    let route = route(path).ok_or_else(|| error("Niet-ondersteund archiefformaat"))?;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() || file.metadata()?.len() > 32 * 1024 * 1024 {
+        return Err(error(
+            "Archief vereist een gewoon bestand van maximaal 32 MiB",
+        ));
+    }
+    let mut bytes = Vec::new();
+    (&file).take(32 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+    if bytes.len() > 32 * 1024 * 1024 || file_version(&file.metadata()?) != expected {
+        return Err(error("Archief te groot of gewijzigd"));
+    }
+    magic(path, &bytes)?;
+    let output = root.join("decoded.tar");
+    match route {
+        Route::Tar => {
+            let data = decompress(bytes, root, TOTAL + 128 * 1024 * 1024, c)?;
+            fs::rename(data, &output)?;
+        }
+        Route::Stream => {
+            let data = decompress(bytes, root, MEMBER, c)?;
+            let stem = path.file_stem().ok_or_else(|| error("Geen bestandsnaam"))?;
+            let name = tar_archive::safe(Path::new(stem))?;
+            if name.components().count() != 1 {
+                return Err(error("Onveilige bestandsnaam"));
+            }
+            let mut header = tar::Header::new_gnu();
+            header.set_size(fs::metadata(&data)?.len());
+            header.set_mode(0o644);
+            header.set_mtime(0);
+            let mut builder = tar::Builder::new(
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&output)?,
+            );
+            builder.append_data(&mut header, name, fs::File::open(&data)?)?;
+            builder.into_inner()?.sync_all()?;
+            fs::remove_file(data)?;
+        }
+        Route::Libarchive => {
+            let total = if bytes.starts_with(b"Rar!\x1a\x07\x00") {
+                preflight(&bytes, c)?
+            } else if bytes.starts_with(b"Rar!\x1a\x07\x01\x00") {
+                preflight5(&bytes, c)?
+            } else {
+                TOTAL
+            };
+            let input = root.join("input");
+            fs::write(&input, &bytes)?;
+            drop(bytes);
+            let mut argument = std::ffi::OsString::from("@");
+            argument.push(&input);
+            let mut command = crate::sandbox::archive_command(root)?;
+            // -P preserves unsafe member names in the TAR, where our validator rejects them.
+            command
+                .args(["-c", "-P", "--format", "pax", "-f"])
+                .arg(&output)
+                .arg(argument)
+                .env_remove("TAR_OPTIONS");
+            limit_output(&mut command, total + 128 * 1024 * 1024);
+            c.status("Native macOS-lezer: conversie naar private TAR; daarna volledige validatie");
+            let report = tools::command(command, &[], c).map_err(|e| refuse(&e.to_string()))?;
+            if !report.trim().is_empty() {
+                return Err(refuse(&report));
+            }
+        }
     }
     version(path, expected)?;
     c.check()?;
@@ -187,7 +515,7 @@ pub(crate) fn extract_selected(
     c.check()?;
     files::writable(destination, protected)?;
     if fs::symlink_metadata(destination).is_ok() {
-        return Err(error("RAR vereist een nieuwe doelmap"));
+        return Err(error("Uitpakken vereist een nieuwe doelmap"));
     }
     let temp = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
@@ -206,7 +534,7 @@ pub(crate) fn extract_selected(
     c.check()?;
     files::move_file(&payload, destination, protected)?;
     Ok(format!(
-        "RAR4 uitgepakt naar {}; bron behouden, geen metadataherstel",
+        "Archief uitgepakt naar {}; bron behouden, geen metadataherstel",
         destination.display()
     ))
 }

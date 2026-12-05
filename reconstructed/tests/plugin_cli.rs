@@ -40,6 +40,25 @@ fn archive_sandbox_writes_only_its_private_root() -> io::Result<()> {
     assert!(!output.status.success());
     assert!(!escape.exists());
     assert_eq!(fs::read(temp.path().join("secret"))?, b"private");
+    // Decompressor: reads/writes inside its root only.
+    let packed = Command::new("/usr/bin/gzip")
+        .arg("-c")
+        .arg(root.join("data"))
+        .output()?
+        .stdout;
+    fs::write(root.join("data.gz"), &packed)?;
+    fs::write(temp.path().join("outside.gz"), &packed)?;
+    let output = sandbox::decompress_command(&root)?
+        .args(["-d", "-f"])
+        .arg(root.join("data.gz"))
+        .output()?;
+    assert!(output.status.success());
+    let output = sandbox::decompress_command(&root)?
+        .args(["-d", "-f"])
+        .arg(temp.path().join("outside.gz"))
+        .output()?;
+    assert!(!output.status.success());
+    assert!(!temp.path().join("outside").exists());
     Ok(())
 }
 

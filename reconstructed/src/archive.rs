@@ -125,10 +125,7 @@ impl Browser {
                 false,
             )
         } else if crate::seven_archive::supported(path) {
-            (
-                crate::seven_archive::inventory(path, version, control)?,
-                false,
-            )
+            crate::seven_archive::inventory(path, version, control)?
         } else if crate::tar_archive::supported(path) {
             (
                 crate::tar_archive::inventory(path, version, control)?,
@@ -473,7 +470,7 @@ impl Browser {
         let mut close_all = false;
         ui.horizontal_wrapped(|ui| {
             ui.heading(if crate::rar_archive::supported(&self.source.path) {
-                "RAR4 — alleen-lezen"
+                "RAR/ISO/CAB/LHA/XAR/CPIO/gz/bz2/xz — alleen-lezen"
             } else if crate::seven_archive::supported(&self.source.path) {
                 "7z — archiefbrowser"
             } else if crate::tar_archive::supported(&self.source.path) {
@@ -504,10 +501,10 @@ impl Browser {
             if !enabled { ui.disable(); }
             ui.label(self.source.display_path.to_string_lossy());
             if self.source.depth > 0 { ui.small(format!("Genest niveau {}/4: private, onversleutelde momentopname; geen terugschrijven. Bovenliggende archieven/sleutels blijven bewaard voor Terug. Sluiten is geen secure erase.", self.source.depth)); }
-            if crate::rar_archive::supported(&self.source.path) { ui.small("RAR4: native macOS-lezer via private TAR, volledige controle bij elke actie; 32 MiB input, 512 MiB/lid, 4 GiB inhoud. Geen RAR5, wachtwoorden, volumes, links of RAR-uitvoer; geen totale geheugenlimiet."); }
+            if crate::rar_archive::supported(&self.source.path) { ui.small("Native macOS-lezer (libarchive/gzip in sandbox) via private TAR, volledige controle bij elke actie; 32 MiB input, 512 MiB/lid, 4 GiB inhoud. RAR4/RAR5, ISO, CAB, LHA, XAR/PKG, CPIO en gz/bz2/xz/lzma. Geen wachtwoorden, RAR-volumes, solid RAR4, links of uitvoer in deze formaten; geen totale geheugenlimiet."); }
             if crate::tar_archive::supported(&self.source.path) { ui.small("TAR leest bij openen, preview en uitpakken de hele stroom (maximaal 4 GiB inhoud); ook niet-geselecteerde leden worden gevalideerd. Geen inhoudschecksum voor kale TAR."); }
             if self.encrypted {
-                ui.small("Versleutelde ZIP: namen zijn zichtbaar. Stel een wachtwoord in voor previews/selectie-extractie. Alleen gekozen leden worden inhoudelijk gecontroleerd.");
+                ui.small("Versleutelde ZIP/7z: namen zijn zichtbaar. Stel een wachtwoord in voor previews/selectie-extractie. Alleen gekozen leden worden inhoudelijk gecontroleerd.");
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Wachtwoord:");
                     let mut field = egui::TextEdit::singleline(&mut *self.password_input).password(true).char_limit(1024).show(ui);
@@ -520,8 +517,8 @@ impl Browser {
                 if !self.password_error.is_empty() { ui.colored_label(egui::Color32::LIGHT_RED, &self.password_error); }
                 ui.small("Preview gebruikt tijdelijk onversleutelde schijfopslag. Opruimen is geen secure erase. Geen garantie tegen geheugen-/swapkopieën.");
             }
-            if crate::seven_archive::supported(&self.source.path) { ui.small("7z: elke leesactie decodeert alles via private TAR-opslag (tot 4 GiB + 128 MiB), ook bij previews. Headerbudget 1 MiB, decoderbudget 64 MiB per coder, één thread; geen totaalproceslimiet. Geen 7z-wachtwoorden. Nieuwe 7z-kopie: LZMA2, maximaal 32 MiB uitvoer, geen metadata-backup."); }
-            ui.small("Bladeren/uitpakken verandert het bronarchief niet; rechtstreeks opslaan vraagt apart bevestiging. Niets wordt uitgevoerd. Kies een map om te navigeren, ZIP/TAR/7z/RAR4 om genest te openen, ander bestand voor tekst/hex/beeld. Maximaal 32 MiB uitgepakt per geopend lid; vier geneste niveaus.");
+            if crate::seven_archive::supported(&self.source.path) { ui.small("7z: elke leesactie decodeert alles via private TAR-opslag (tot 4 GiB + 128 MiB), ook bij previews. Headerbudget 1 MiB, decoderbudget 64 MiB per coder, één thread; geen totaalproceslimiet. AES-7z lezen met wachtwoord (geen versleutelde namen); de 7z-bibliotheek wist het wachtwoord niet uit het geheugen. Nieuwe 7z-kopie: LZMA2, maximaal 32 MiB uitvoer, geen metadata-backup."); }
+            ui.small("Bladeren/uitpakken verandert het bronarchief niet; rechtstreeks opslaan vraagt apart bevestiging. Niets wordt uitgevoerd. Kies een map om te navigeren, een ondersteund archief om genest te openen, ander bestand voor tekst/hex/beeld. Maximaal 32 MiB uitgepakt per geopend lid; vier geneste niveaus.");
             ui.horizontal_wrapped(|ui| {
                 if ui.button("Archiefwortel").clicked() { navigate = Some(PathBuf::new()); }
                 if ui.add_enabled(!self.current.as_os_str().is_empty(), egui::Button::new("Omhoog")).clicked() { navigate = Some(self.current.parent().unwrap().to_path_buf()); }
@@ -630,7 +627,7 @@ fn materialize(
         .tempdir()?;
     if crate::rar_archive::supported(&source.path) {
         if entry.directory || entry.size > LIMIT {
-            return Err(error("Ongeldig RAR-voorbeeld of groter dan 32 MiB"));
+            return Err(error("Ongeldig voorbeeld of groter dan 32 MiB"));
         }
         let destination = temp.path().join("preview");
         crate::rar_archive::extract_selected(

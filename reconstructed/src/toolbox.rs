@@ -336,12 +336,16 @@ impl Toolbox {
                     (
                         if crate::rar_archive::supported(&path) {
                             if self.zip_password_enabled {
-                                return Err(error("RAR-wachtwoorden worden niet ondersteund"));
+                                return Err(error(
+                                    "Wachtwoorden worden voor RAR/ISO/CAB/LHA/XAR/CPIO/gz/bz2/xz niet ondersteund",
+                                ));
                             }
                             Work::RarExtract(path, destination)
                         } else if crate::seven_archive::supported(&path) {
                             if self.zip_password_enabled {
-                                return Err(error("7z-wachtwoorden worden niet ondersteund"));
+                                return Err(error(
+                                    "Versleutelde 7z: open het archief in de archiefbrowser (F3) en stel daar het wachtwoord in",
+                                ));
                             }
                             Work::SevenExtract(path, destination)
                         } else if crate::tar_archive::supported(&path) {
@@ -484,9 +488,9 @@ impl Toolbox {
                     ui.small("Eerst een volledig hernoemplan; bestaande namen worden geweigerd. Geen automatische rollback.");
                 }
                 Page::Archive => {
-                    ui.radio_value(&mut self.archive_mode, 0, "Geselecteerd ZIP/TAR/7z/RAR4-archief bekijken");
+                    ui.radio_value(&mut self.archive_mode, 0, "Geselecteerd ZIP/TAR/7z/RAR/ISO/CAB/LHA/XAR/CPIO/gz/bz2/xz-archief bekijken");
                     ui.radio_value(&mut self.archive_mode, 1, "Selectie in een nieuw ZIP/TAR/7z-archief in het andere paneel");
-                    ui.radio_value(&mut self.archive_mode, 2, "ZIP/TAR/7z/RAR4 uitpakken in een nieuwe map in het andere paneel");
+                    ui.radio_value(&mut self.archive_mode, 2, "ZIP/TAR/7z/RAR/ISO/CAB/LHA/XAR/CPIO/gz/bz2/xz uitpakken in een nieuwe map in het andere paneel");
                     if self.archive_mode != 0 { ui.label("Nieuwe archiefnaam (.zip/.tar/.tar.gz/.tgz/.7z) / nieuwe mapnaam:"); ui.text_edit_singleline(&mut self.output); }
                     if self.archive_mode != 0 {
                         ui.checkbox(&mut self.zip_password_enabled, "ZIP-wachtwoord gebruiken");
