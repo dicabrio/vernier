@@ -4,12 +4,16 @@ mod archive_move;
 mod archive_relay;
 mod archive_save;
 mod archive_writeback;
+#[allow(dead_code)] // API wired into the UI separately
+mod attributes;
 #[cfg(test)]
 mod browser_panels_tests;
 mod checksums;
 mod comments;
 mod config;
 mod editor;
+#[allow(dead_code)] // API wired into the UI separately
+mod encoding;
 mod files;
 mod mask;
 #[cfg(test)]
