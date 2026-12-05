@@ -315,6 +315,7 @@ mod tests {
     fn structured_local_server_handles_spaces_unicode_links_and_bad_packets() -> io::Result<()> {
         let temp = tempfile::tempdir()?;
         fs::write(temp.path().join("é space.txt"), "data")?;
+        fs::write(temp.path().join(".hidden"), "")?; // Listed; the browser filters dot entries in its view.
         fs::create_dir(temp.path().join("folder"))?;
         std::os::unix::fs::symlink("é space.txt", temp.path().join("link"))?;
         let c = Control::default();
@@ -325,6 +326,7 @@ mod tests {
         )?;
         assert!(result.contains("type=file;size=4;modify="));
         assert!(result.contains(" é space.txt"));
+        assert!(result.contains(" .hidden\r\n"));
         assert!(result.contains("type=dir;"));
         assert!(result.contains("type=unsupported;"));
         assert!(

@@ -82,6 +82,9 @@ pub enum Work {
     RemoteRelayUpload(crate::remote_relay::Plan),
     RemoteTreePlan(tools::Remote),
     RemoteSelectionPlan(tools::Remote, Vec<crate::remote_browser::Entry>),
+    #[allow(dead_code)] // shortcut: main.rs entry point, unused until the main.rs rewrite wires it; drop then.
+    /// Download list: (absolute remote directory ending in /, entry); `remote.local` is the new map.
+    RemoteListPlan(tools::Remote, Vec<(String, crate::remote_browser::Entry)>),
     RemoteTree(crate::remote_tree::Plan),
     RemoteUploadPlan(tools::Remote),
     RemoteUploadSelectionPlan(tools::Remote, Vec<PathBuf>),
@@ -260,6 +263,12 @@ impl Work {
                 remote.path,
                 remote.local.display()
             ),
+            Self::RemoteListPlan(remote, items) => format!(
+                "Alleen-lezen plan voor downloadlijst ({} items): {} → nieuwe map {}",
+                items.len(),
+                remote.server,
+                remote.local.display()
+            ),
             Self::RemoteTree(plan) => plan.summary(),
             Self::RemoteUploadPlan(remote) => format!(
                 "Alleen uploadplan maken: {} → {}:{}",
@@ -281,6 +290,8 @@ impl Work {
                     tools::RemoteAction::Mkdir => "Nieuwe externe map",
                     tools::RemoteAction::Browse => "Bladeren",
                     tools::RemoteAction::Download => "Download (nieuw lokaal bestand)",
+                    tools::RemoteAction::Resume =>
+                        "Download hervatten (toevoegen aan kleiner lokaal bestand)",
                     tools::RemoteAction::Upload => "Upload (kan extern vervangen)",
                 },
                 match remote.protocol {
@@ -646,6 +657,12 @@ pub fn run(work: Work, protected: &[PathBuf], c: &Control) -> io::Result<Output>
         }
         Work::RemoteSelectionPlan(remote, entries) => {
             let plan = crate::remote_tree::plan_selection(remote, entries, protected, c)?;
+            let mut output = Output::text(plan.summary());
+            output.follow_up = Some(Box::new(Work::RemoteTree(plan)));
+            output
+        }
+        Work::RemoteListPlan(remote, items) => {
+            let plan = crate::remote_tree::plan_list(remote, items, protected, c)?;
             let mut output = Output::text(plan.summary());
             output.follow_up = Some(Box::new(Work::RemoteTree(plan)));
             output

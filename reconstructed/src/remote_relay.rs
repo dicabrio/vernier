@@ -183,6 +183,7 @@ mod tests {
             path: "/".into(),
             action: crate::tools::RemoteAction::Browse,
             local: PathBuf::new(),
+            transfer: Default::default(),
         };
         let text = archive_summary(
             &browser.source,
@@ -222,6 +223,7 @@ mod tests {
             path: "/".into(),
             action: crate::tools::RemoteAction::Browse,
             local: PathBuf::new(),
+            transfer: Default::default(),
         };
         let mut target = source.clone();
         target.protocol = Protocol::Ftp;

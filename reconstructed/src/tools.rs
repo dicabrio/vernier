@@ -544,6 +544,45 @@ pub enum RemoteAction {
     Download,
     Upload,
     Mkdir,
+    /// Append to an existing, smaller local partial file (FTP REST / SFTP reget).
+    Resume,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TransferMode {
+    Binary,
+    Ascii,
+    Auto,
+}
+/// FTP(S) only; SFTP has no ASCII mode and always transfers binary.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Transfer {
+    pub mode: TransferMode,
+    /// Comma-separated extensions that Auto transfers as ASCII.
+    pub ascii_extensions: String,
+}
+impl Default for Transfer {
+    fn default() -> Self {
+        Self {
+            mode: TransferMode::Binary,
+            ascii_extensions: "txt,htm,html,css,js,xml,csv,ini,sh,bat".into(),
+        }
+    }
+}
+impl Transfer {
+    pub fn ascii_for(&self, path: &str) -> bool {
+        match self.mode {
+            TransferMode::Binary => false,
+            TransferMode::Ascii => true,
+            TransferMode::Auto => Path::new(path).extension().is_some_and(|extension| {
+                let extension = extension.to_string_lossy().to_lowercase();
+                self.ascii_extensions.split(',').any(|item| {
+                    item.trim()
+                        .trim_start_matches('.')
+                        .eq_ignore_ascii_case(&extension)
+                })
+            }),
+        }
+    }
 }
 #[derive(Clone)]
 pub struct Remote {
@@ -555,6 +594,8 @@ pub struct Remote {
     pub path: String,
     pub action: RemoteAction,
     pub local: PathBuf,
+    /// Boxed so `Work`/`Dialog` stay small (clippy large_enum_variant).
+    pub transfer: Box<Transfer>,
 }
 pub(crate) fn quote_sftp(text: &str) -> io::Result<String> {
     if text.contains(['\n', '\r', '\0']) || text.contains(['*', '?', '[', ']']) {
@@ -586,6 +627,7 @@ fn sftp_batch(
         RemoteAction::List => format!("ls -la {path}\n"),
         RemoteAction::Mkdir => format!("mkdir {path}\n"),
         RemoteAction::Download => format!("get {path} {}\n", local()?),
+        RemoteAction::Resume => format!("reget {path} {}\n", local()?),
         RemoteAction::Upload => format!(
             "put {} {path}\nrename {path} {}\n",
             local()?,
@@ -618,10 +660,12 @@ pub fn validate_remote(remote: &Remote) -> io::Result<()> {
             "Gebruik een absoluut extern pad zonder controletekens",
         ));
     }
-    if remote.action == RemoteAction::Upload
+    if matches!(remote.action, RemoteAction::Upload | RemoteAction::Resume)
         && (remote.path.ends_with('/') || Path::new(&remote.path).file_name().is_none())
     {
-        return Err(error("Upload vereist een extern bestandspad, geen map"));
+        return Err(error(
+            "Upload/hervatten vereist een extern bestandspad, geen map",
+        ));
     }
     if remote.protocol != Protocol::Sftp && remote.server.contains('@') {
         return Err(error(
@@ -682,6 +726,44 @@ fn limit_download(command: &mut Command, expected: Option<u64>) -> io::Result<()
     }
     Ok(())
 }
+/// Current remote size of a regular file, from a fresh parent listing (MLSD / SFTP v3).
+fn remote_file_size(remote: &Remote, c: &Control) -> io::Result<u64> {
+    let (parent, name) = remote
+        .path
+        .rsplit_once('/')
+        .ok_or_else(|| error("Geen externe bovenliggende map"))?;
+    let mut listing = remote.clone();
+    listing.path = format!("{parent}/");
+    let browser = crate::remote_browser::Browser::load(listing, c)?;
+    browser
+        .entries
+        .iter()
+        .find(|entry| entry.name == name && entry.directory == Some(false))
+        .and_then(|entry| entry.size)
+        .ok_or_else(|| error("Extern bestand ontbreekt of heeft geen bekende grootte; niet hervat"))
+}
+/// Only an explicitly chosen, regular, strictly smaller local file may be appended to.
+pub(crate) fn resume_guard(
+    local: &Path,
+    remote_size: u64,
+    protected: &[PathBuf],
+) -> io::Result<u64> {
+    files::writable(local, protected)?;
+    let meta = fs::symlink_metadata(local)
+        .map_err(|e| error(format!("Gedeeltelijk lokaal bestand niet gevonden: {e}")))?;
+    if !meta.is_file() {
+        return Err(error(
+            "Hervatten vereist een gewoon lokaal bestand (geen link of map)",
+        ));
+    }
+    if meta.len() >= remote_size {
+        return Err(error(format!(
+            "Lokaal bestand ({} bytes) is niet kleiner dan extern ({remote_size} bytes); hervatten geweigerd, niets gewijzigd",
+            meta.len()
+        )));
+    }
+    Ok(meta.len())
+}
 fn remote_inner(
     remote: &Remote,
     protected: &[PathBuf],
@@ -689,6 +771,22 @@ fn remote_inner(
     expected: Option<u64>,
 ) -> io::Result<String> {
     validate_remote(remote)?;
+    let resume = if remote.action == RemoteAction::Resume {
+        let size = remote_file_size(remote, c)?;
+        let partial = resume_guard(&remote.local, size, protected)?;
+        c.status(format!(
+            "Hervatten vanaf {partial} van {size} bytes: {}",
+            remote.path
+        ));
+        Some(size)
+    } else {
+        None
+    };
+    // REST offsets and size checks are byte-exact, so planned/bounded transfers stay binary.
+    let ascii = remote.protocol != Protocol::Sftp
+        && expected.is_none()
+        && matches!(remote.action, RemoteAction::Download | RemoteAction::Upload)
+        && remote.transfer.ascii_for(&remote.path);
     if remote.action == RemoteAction::Browse && remote.protocol == Protocol::Sftp {
         return Ok(format!(
             "Netwerktaak voltooid\n{}",
@@ -771,7 +869,7 @@ fn remote_inner(
             &remote.server,
         ]);
         let batch = sftp_batch(remote.action, local, transfer_path, &remote.path)?;
-        limit_download(&mut cmd, expected)?;
+        limit_download(&mut cmd, expected.or(resume))?;
         command(cmd, batch.as_bytes(), c)
     } else {
         // .netrc/anonymous authentication; no passwords saved or placed in process arguments.
@@ -829,6 +927,9 @@ fn remote_inner(
             RemoteAction::Download => {
                 cmd.arg("--output").arg(local);
             }
+            RemoteAction::Resume => {
+                cmd.args(["--continue-at", "-", "--output"]).arg(local);
+            }
             RemoteAction::Upload => {
                 cmd.arg("--upload-file").arg(local);
                 // curl runs "-" quote commands only after a successful transfer.
@@ -836,11 +937,30 @@ fn remote_inner(
                 cmd.arg("--quote").arg(format!("-RNTO {}", remote.path));
             }
         }
-        limit_download(&mut cmd, expected)?;
+        if ascii {
+            cmd.arg("--use-ascii");
+        }
+        limit_download(&mut cmd, expected.or(resume))?;
         command(cmd, &[], c)
     }.map_err(|e| if let Some((_, _, stage)) = &upload { error(format!("{e}\nUpload niet bevestigd. Controleer staging {stage} en einddoel {}: bij een verloren antwoord na hernoemen kan publicatie al gebeurd zijn. Geen automatische verwijdering of rollback.", remote.path)) } else { e })?;
     if upload.is_some() {
         c.record(format!("Server bevestigde publicatie: {}", remote.path));
+    }
+    if let Some(size) = resume {
+        // The partial stays in place on any failure: it was the user's explicit choice.
+        let file = fs::OpenOptions::new().append(true).open(&remote.local)?;
+        file.sync_all()?;
+        let local = file.metadata()?.len();
+        let now = remote_file_size(remote, c)?;
+        if local != size || now != size {
+            return Err(error(format!(
+                "Hervatten onvolledig of extern gewijzigd: lokaal {local}, extern vooraf {size}, nu {now} bytes; lokaal bestand niet verwijderd"
+            )));
+        }
+        c.record(format!(
+            "Hervatten voltooid en grootte gecontroleerd: {}",
+            remote.local.display()
+        ));
     }
     if let Some(temp) = download {
         if expected.is_some_and(|size| {
@@ -994,6 +1114,101 @@ mod tests {
         assert_eq!(fs::read(&target)?, b"complete\0\xff");
         assert!(!stage.exists());
         assert!(sftp_batch(RemoteAction::Upload, &source, "/stage", "/bad\nname").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn local_sftp_reget_resumes_partial_and_guard_refuses_unrelated_files() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let remote = temp.path().join("remote.bin");
+        let partial = temp.path().join("partial.bin");
+        let payload: Vec<u8> = (0..70_000u32).map(|i| (i % 253) as u8).collect();
+        fs::write(&remote, &payload)?;
+        fs::write(&partial, [0x55; 999])?;
+        assert_eq!(resume_guard(&partial, payload.len() as u64, &[])?, 999);
+        let batch = sftp_batch(
+            RemoteAction::Resume,
+            &partial,
+            remote.to_str().unwrap(),
+            "/unused",
+        )?;
+        assert!(batch.starts_with("reget "));
+        let mut cmd = Command::new("/usr/bin/sftp");
+        cmd.args([
+            "-F",
+            "/dev/null",
+            "-D",
+            "/usr/libexec/sftp-server",
+            "-b",
+            "-",
+        ]);
+        command(cmd, batch.as_bytes(), &Control::default())?;
+        let mut expected = vec![0x55; 999];
+        expected.extend_from_slice(&payload[999..]);
+        assert_eq!(fs::read(&partial)?, expected);
+        let size = payload.len() as u64;
+        assert!(resume_guard(&partial, size, &[]).is_err()); // Equal.
+        assert!(resume_guard(&partial, size - 1, &[]).is_err()); // Larger.
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&partial, &link)?;
+        assert!(resume_guard(&link, size + 1, &[]).is_err());
+        assert!(resume_guard(temp.path(), size, &[]).is_err());
+        assert!(resume_guard(&partial, size + 1, &[temp.path().canonicalize()?]).is_err());
+        assert_eq!(fs::read(&partial)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn auto_transfer_mode_uses_configured_text_extensions() {
+        let mut transfer = Transfer::default();
+        assert!(!transfer.ascii_for("/a.txt"));
+        transfer.mode = TransferMode::Auto;
+        assert!(transfer.ascii_for("/dir/INDEX.HTML") && transfer.ascii_for("/x.csv"));
+        assert!(!transfer.ascii_for("/x.bin") && !transfer.ascii_for("/txt"));
+        transfer.ascii_extensions = " .log , md".into();
+        assert!(
+            transfer.ascii_for("/a.log")
+                && transfer.ascii_for("/b.md")
+                && !transfer.ascii_for("/a.txt")
+        );
+        transfer.mode = TransferMode::Ascii;
+        assert!(transfer.ascii_for("/x.bin"));
+    }
+
+    #[test]
+    fn cancel_kills_running_command_and_its_children_promptly() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let pid_file = temp.path().join("pid");
+        let control = std::sync::Arc::new(Control::default());
+        let cancel = control.clone();
+        let watched = pid_file.clone();
+        let thread = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !fs::read_to_string(&watched).is_ok_and(|pid| pid.ends_with('\n'))
+                && Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            cancel.cancelled.store(true, Ordering::Relaxed);
+        });
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c")
+            .arg("sleep 30 & echo $! > \"$0\"; wait")
+            .arg(&pid_file);
+        let started = Instant::now();
+        assert!(command(cmd, &[], &control).is_err());
+        thread.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(8));
+        let pid: i32 = fs::read_to_string(&pid_file)?.trim().parse().unwrap();
+        // The orphaned grandchild is reaped by launchd shortly after SIGKILL.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(
+                Instant::now() < deadline,
+                "grandchild {pid} survived cancellation"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
         Ok(())
     }
 
@@ -1344,6 +1559,7 @@ mod tests {
             path: "/x".into(),
             action: RemoteAction::List,
             local: path,
+            transfer: Default::default(),
         };
         assert!(remote(&invalid, &[], &c).is_err());
         assert!(quote_sftp("x\nrm /foo").is_err());

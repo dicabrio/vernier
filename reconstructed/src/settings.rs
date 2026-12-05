@@ -35,6 +35,7 @@ impl Connection {
             ca_file: self.ca_file.clone(),
             action: crate::tools::RemoteAction::List,
             local: PathBuf::new(),
+            transfer: Default::default(),
         })
     }
 }

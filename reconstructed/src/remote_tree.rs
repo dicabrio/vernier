@@ -15,10 +15,20 @@ const TOTAL: u64 = 4 * 1024 * 1024 * 1024;
 #[derive(Clone)]
 pub struct Plan {
     remote: Remote,
-    folders: Vec<(PathBuf, Vec<Entry>)>,
+    folders: Vec<Folder>,
     bytes: u64,
     files: usize,
     selection: Option<Vec<Entry>>,
+    list: bool,
+}
+/// `remote` is relative to the plan root, `local` to the staging root; `partial` folders
+/// hold only the chosen entries, so revalidation compares just those.
+#[derive(Clone)]
+struct Folder {
+    remote: PathBuf,
+    local: PathBuf,
+    entries: Vec<Entry>,
+    partial: bool,
 }
 fn child(remote: &Remote, relative: &Path) -> Remote {
     let mut result = remote.clone();
@@ -46,8 +56,18 @@ impl Plan {
             self.selection.as_ref().map_or_else(
                 || "Volledige externe map".into(),
                 |entries| format!(
-                    "ALLEEN {} geselecteerde hoofditems (mappen recursief): {}",
+                    "{} {} {}: {}",
+                    if self.list {
+                        "DOWNLOADLIJST:"
+                    } else {
+                        "ALLEEN"
+                    },
                     entries.len(),
+                    if self.list {
+                        "bestanden uit verschillende externe mappen, plat in de doelmap"
+                    } else {
+                        "geselecteerde hoofditems (mappen recursief)"
+                    },
                     entries
                         .iter()
                         .take(10)
@@ -66,7 +86,13 @@ impl Plan {
     }
 }
 pub fn plan(remote: Remote, protected: &[PathBuf], control: &Control) -> io::Result<Plan> {
-    plan_inner(remote, None, protected, control)
+    plan_inner(
+        remote,
+        vec![(PathBuf::new(), None)],
+        None,
+        protected,
+        control,
+    )
 }
 pub fn plan_selection(
     remote: Remote,
@@ -77,7 +103,56 @@ pub fn plan_selection(
     if selection.is_empty() || selection.len() > ITEMS {
         return Err(error("Selecteer 1–10.000 externe items"));
     }
-    plan_inner(remote, Some(selection), protected, control)
+    plan_inner(
+        remote,
+        vec![(PathBuf::new(), Some(selection.clone()))],
+        Some(selection),
+        protected,
+        control,
+    )
+}
+/// Download list: files from several remote directories, published flat into one new local map.
+pub fn plan_list(
+    mut remote: Remote,
+    items: Vec<(String, Entry)>,
+    protected: &[PathBuf],
+    control: &Control,
+) -> io::Result<Plan> {
+    if items.is_empty() || items.len() > ITEMS {
+        return Err(error("Downloadlijst moet 1–10.000 items bevatten"));
+    }
+    let mut groups = std::collections::BTreeMap::<String, Vec<Entry>>::new();
+    let mut names = std::collections::BTreeSet::new();
+    for (directory, entry) in &items {
+        if !directory.starts_with('/') || !directory.ends_with('/') {
+            return Err(error("Ongeldige externe map in downloadlijst"));
+        }
+        if !names.insert(&entry.name) {
+            return Err(error(format!(
+                "Downloadlijst bevat de naam {} meer dan eens; de doelmap is plat",
+                entry.name
+            )));
+        }
+        groups
+            .entry(directory.clone())
+            .or_default()
+            .push(entry.clone());
+    }
+    remote.path = "/".into();
+    remote.action = RemoteAction::Browse;
+    let roots = groups
+        .into_iter()
+        .map(|(directory, entries)| (PathBuf::from(&directory[1..]), Some(entries)))
+        .collect();
+    let mut plan = plan_inner(
+        remote,
+        roots,
+        Some(items.into_iter().map(|(_, entry)| entry).collect()),
+        protected,
+        control,
+    )?;
+    plan.list = true;
+    Ok(plan)
 }
 fn selected_entries(mut entries: Vec<Entry>, expected: &[Entry]) -> io::Result<Vec<Entry>> {
     let wanted: std::collections::BTreeMap<_, _> = expected.iter().map(|e| (&e.name, e)).collect();
@@ -96,6 +171,7 @@ fn selected_entries(mut entries: Vec<Entry>, expected: &[Entry]) -> io::Result<V
 }
 fn plan_inner(
     remote: Remote,
+    roots: Vec<(PathBuf, Option<Vec<Entry>>)>,
     selection: Option<Vec<Entry>>,
     protected: &[PathBuf],
     control: &Control,
@@ -109,19 +185,20 @@ fn plan_inner(
         tools::quote_sftp(&remote.path)?;
     }
     new_destination(&remote, protected)?;
-    let mut queue = VecDeque::from([PathBuf::new()]);
+    let mut queue: VecDeque<_> = roots
+        .into_iter()
+        .map(|(path, chosen)| (path, PathBuf::new(), chosen))
+        .collect();
     let mut folders = Vec::new();
     let mut count = 0;
     let mut names = 0;
     let mut bytes = 0u64;
     let mut files = 0;
-    while let Some(relative) = queue.pop_front() {
+    while let Some((relative, local, chosen)) = queue.pop_front() {
         control.check()?;
         control.status(format!("Mapplan: {}{}", remote.path, relative.display()));
         let mut entries = Browser::load(child(&remote, &relative), control)?.entries;
-        if relative.as_os_str().is_empty()
-            && let Some(expected) = &selection
-        {
+        if let Some(expected) = &chosen {
             entries = selected_entries(entries, expected)?;
         }
         for entry in &entries {
@@ -137,7 +214,7 @@ fn plan_inner(
                 tools::quote_sftp(&entry.name)?;
             }
             match entry.directory {
-                Some(true) => queue.push_back(path),
+                Some(true) => queue.push_back((path, local.join(&entry.name), None)),
                 Some(false) => {
                     let size = entry.size.ok_or_else(|| {
                         error("Bestandsgrootte ontbreekt; geen onbegrensde mapdownload")
@@ -157,7 +234,12 @@ fn plan_inner(
                 }
             }
         }
-        folders.push((relative, entries));
+        folders.push(Folder {
+            remote: relative,
+            local,
+            entries,
+            partial: chosen.is_some(),
+        });
     }
     Ok(Plan {
         remote,
@@ -165,22 +247,21 @@ fn plan_inner(
         bytes,
         files,
         selection,
+        list: false,
     })
 }
 fn revalidate(plan: &Plan, control: &Control) -> io::Result<()> {
-    for (relative, expected) in &plan.folders {
+    for folder in &plan.folders {
         control.check()?;
-        let mut entries = Browser::load(child(&plan.remote, relative), control)?.entries;
-        if relative.as_os_str().is_empty()
-            && let Some(selection) = &plan.selection
-        {
-            entries = selected_entries(entries, selection)?;
+        let mut entries = Browser::load(child(&plan.remote, &folder.remote), control)?.entries;
+        if folder.partial {
+            entries = selected_entries(entries, &folder.entries)?;
         }
-        if entries != *expected {
+        if entries != folder.entries {
             return Err(error(format!(
                 "Externe map gewijzigd; maak een nieuw plan: {}{}",
                 plan.remote.path,
-                relative.display()
+                folder.remote.display()
             )));
         }
     }
@@ -196,11 +277,11 @@ pub fn download(plan: &Plan, protected: &[PathBuf], control: &Control) -> io::Re
         .parent()
         .ok_or_else(|| error("Geen lokale doelmap"))?;
     let stage = tempfile::tempdir_in(parent)?;
-    for (relative, entries) in &plan.folders {
-        let mut directory = child(&plan.remote, relative);
-        for entry in entries {
+    for folder in &plan.folders {
+        let mut directory = child(&plan.remote, &folder.remote);
+        for entry in &folder.entries {
             control.check()?;
-            let path = stage.path().join(relative).join(&entry.name);
+            let path = stage.path().join(&folder.local).join(&entry.name);
             if entry.directory == Some(true) {
                 fs::create_dir(&path)?;
             } else {
