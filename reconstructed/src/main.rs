@@ -853,6 +853,9 @@ impl App {
             Ok(Outcome::Preview(preview)) => {
                 self.preview = Some(preview);
                 self.status = "Tekstviewer · alleen-lezen".into();
+                if self.tc.viewer_encoding.is_some() {
+                    self.reencode_preview();
+                }
             }
             Ok(Outcome::Sys(result)) => self.handle_sys(result, context),
             Ok(Outcome::Message(message)) => {
@@ -1279,6 +1282,7 @@ impl App {
             None => {}
         }
         let mut reencode = false;
+        let mut step = None;
         if let Some(preview) = &mut self.preview {
             let mut open = true;
             egui::Window::new("Tekstviewer — alleen-lezen")
@@ -1291,6 +1295,14 @@ impl App {
                         "Alleen-lezen · tekst/hex · geen uitvoering, geen wijzigingen · Esc sluit",
                     );
                     let mut find = false;
+                    let list = &self.tc.view_list;
+                    if let Some(position) = list.iter().position(|p| *p == preview.path).filter(|_| list.len() > 1) {
+                        ui.horizontal(|ui| {
+                            if ui.add_enabled(position > 0, egui::Button::new("◀ Vorige")).clicked() { step = Some(list[position - 1].clone()); }
+                            ui.label(format!("{} / {}", position + 1, list.len()));
+                            if ui.add_enabled(position + 1 < list.len(), egui::Button::new("Volgende ▶")).clicked() { step = Some(list[position + 1].clone()); }
+                        });
+                    }
                     ui.horizontal(|ui| {
                         ui.label("Zoeken:");
                         let r = ui.text_edit_singleline(&mut self.tc.viewer_find);
@@ -1334,6 +1346,10 @@ impl App {
         }
         if reencode {
             self.reencode_preview();
+        }
+        if let Some(path) = step {
+            self.preview = None;
+            self.start(Job::Preview(path), context.clone());
         }
     }
 
@@ -2107,11 +2123,65 @@ mod tests {
             app.run_command(command, &context);
         }
         app.run_line("cd /", &context);
+        app.run_line("LOADLIST /tmp/x", &context);
         app.menu_action(dispatch::MenuAction::Navigate(1, PathBuf::from("/")), &context);
-        assert!(app.dialog.is_none() && app.panels[1].directory == other && app.panels[0].tabs().len() == 1);
+        app.menu_action(dispatch::MenuAction::Run("LISTDIALOG".into()), &context);
+        app.panels[0].wait();
+        app.panels[1].wait();
+        assert!(app.dialog.is_none() && app.tc.win.is_none() && app.pending.is_none(), "{} {} {} {}", app.dialog.is_some(), app.tc.win.is_some(), app.pending.is_some(), app.status);
+        assert_eq!(app.panels[1].directory, other);
+        assert_eq!(app.panels[0].tabs().len(), 1);
         assert_eq!(app.panels[0].directory, root.as_path().join("sub"));
+        let dark = app.tc.config.dark;
         app.run_command("cm_SwitchDarkMode", &context);
-        assert!(!app.tc.config.dark || app.tc.config.dark, "configuratie blijft bruikbaar");
+        assert_ne!(app.tc.config.dark, dark, "configuratie blijft bruikbaar");
+    }
+
+    #[test]
+    fn parameter_commands_scripts_wait_and_exit_confirmation() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        fs::create_dir(root.join("sub")).unwrap();
+        let mut app = ready_app(root.clone());
+        let context = egui::Context::default();
+        for word in commands::PARAM_COMMANDS {
+            app.run_line(&format!("{word} {}", if *word == "CM_WAIT" { "100" } else { "x" }), &context);
+            assert!(!app.status.starts_with("Onbekende opdracht"), "{word}: {}", app.status);
+            app.tc.win = None;
+            app.dialog = None;
+            app.toolbox = None;
+            if let Some(rx) = app.pending.take() {
+                let _ = rx.recv_timeout(Duration::from_secs(5));
+            }
+        }
+        let mut app = ready_app(root.clone());
+        let button = config::Button { label: "r".into(), command: format!("CM_WAIT 150\ncd {}\ncm_SwitchDarkMode", root.join("sub").display()), params: String::new() };
+        let dark = app.tc.config.dark;
+        app.run_button(&button, &context);
+        let frame = |app: &mut App| {
+            let _ = context.run(egui::RawInput::default(), |ctx| app.draw(ctx));
+        };
+        frame(&mut app);
+        frame(&mut app);
+        assert_eq!(app.tc.script.len(), 2, "CM_WAIT houdt de reeks vast");
+        std::thread::sleep(Duration::from_millis(200));
+        for _ in 0..4 {
+            frame(&mut app);
+        }
+        app.panels[0].wait();
+        assert!(app.tc.script.is_empty());
+        assert_eq!(app.panels[0].directory, root.join("sub"));
+        assert_ne!(app.tc.config.dark, dark);
+        // Exit confirmation.
+        app.tc.config.confirm_exit = true;
+        let mut input = egui::RawInput::default();
+        input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.push(egui::ViewportEvent::Close);
+        let output = context.run(input, |ctx| app.draw(ctx));
+        assert!(output.viewport_output[&egui::ViewportId::ROOT].commands.iter().any(|c| matches!(c, egui::ViewportCommand::CancelClose)));
+        assert!(matches!(app.tc.win, Some(dispatch::Win::Menu { .. })));
+        app.tc.win = None;
+        app.menu_action(dispatch::MenuAction::Run("EXITNOW".into()), &context);
+        assert!(app.tc.exit_ok);
     }
 
     #[test]

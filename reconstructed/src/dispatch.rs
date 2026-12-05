@@ -153,16 +153,25 @@ fn sorted_unique(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
 
 /// Expand `%P` (full path), `%N` (name), `%D` (directory), `%1`/`%2` (two files) for user commands.
 pub fn expand(template: &str, path: Option<&Path>, directory: &Path, second: Option<&Path>) -> String {
+    // One pass, so a substituted (quoted) file name is never scanned for placeholders again.
     let q = |p: &Path| system::quote(&p.to_string_lossy());
-    let mut text = template.replace("%D", &q(directory));
-    if let Some(path) = path {
-        text = text
-            .replace("%P", &q(path))
-            .replace("%N", &system::quote(&path.file_name().unwrap_or_default().to_string_lossy()))
-            .replace("%1", &q(path));
-    }
-    if let Some(second) = second {
-        text = text.replace("%2", &q(second));
+    let mut text = String::new();
+    let mut chars = template.chars().peekable();
+    while let Some(c) = chars.next() {
+        let value = match (c, chars.peek()) {
+            ('%', Some('D')) => Some(q(directory)),
+            ('%', Some('P' | '1')) => path.map(q),
+            ('%', Some('N')) => path.map(|p| system::quote(&p.file_name().unwrap_or_default().to_string_lossy())),
+            ('%', Some('2')) => second.map(q),
+            _ => None,
+        };
+        match value {
+            Some(value) => {
+                chars.next();
+                text.push_str(&value);
+            }
+            None => text.push(c),
+        }
     }
     text
 }
@@ -377,6 +386,13 @@ impl App {
         if line.is_empty() {
             return;
         }
+        // Parameter commands first: CM_WAIT looks like a cm_ command but takes an argument.
+        if let Some(param) = commands::parse_param(line) {
+            if matches!(param, Param::Wait(_)) || self.need_local() {
+                self.run_param(param, context);
+            }
+            return;
+        }
         if let Some((name, param)) = line.split_once(char::is_whitespace)
             && name.to_ascii_lowercase().starts_with("cm_")
         {
@@ -390,11 +406,7 @@ impl App {
             self.run_command(line, context);
             return;
         }
-        if (commands::parse_param(line).is_some() || line == "cd" || line.starts_with("cd ")) && !self.need_local() {
-            return;
-        }
-        if let Some(param) = commands::parse_param(line) {
-            self.run_param(param, context);
+        if (line == "cd" || line.starts_with("cd ")) && !self.need_local() {
             return;
         }
         if let Some(rest) = line.strip_prefix("cd ").or_else(|| (line == "cd").then_some("~")) {
@@ -580,8 +592,8 @@ impl App {
                     .map(|(i, t)| (format!("{}  —  {}", t.title(), t.path.display()), MenuAction::Run(format!("cm_{}ActivateTab{}", if side == 0 { "Left" } else { "Right" }, i + 1))))
                     .collect();
                 let mut items = items;
-                items.push(("Tabs opslaan…".into(), MenuAction::Run("SAVETABS".into())));
-                items.push(("Tabs laden…".into(), MenuAction::Run("OPENTABS".into())));
+                items.push(("Tabs opslaan…".into(), MenuAction::Run("TABSAVEDIALOG".into())));
+                items.push(("Tabs laden…".into(), MenuAction::Run("TABOPENDIALOG".into())));
                 self.menu("Tabs", items);
             }
         }
@@ -1563,15 +1575,15 @@ impl App {
                 let line = expand(arg, cursor.as_deref(), &self.panels[a].directory.clone(), None);
                 self.run_line(&line, context);
             }
-            "SAVETABS" => {
+            "TABSAVEDIALOG" => {
                 let file = self.panels[a].directory.join("tabs.tab").display().to_string();
                 self.input("Tabs opslaan", "Bestand (.tab, Total Commander-formaat):", file, Input::SaveTabs);
             }
-            "OPENTABS" => {
+            "TABOPENDIALOG" => {
                 let file = self.panels[a].directory.join("tabs.tab").display().to_string();
                 self.input("Tabs laden", "Bestand (.tab):", file, Input::OpenTabs);
             }
-            "LOADLIST" => {
+            "LISTDIALOG" => {
                 let file = self.panels[a].directory.join("lijst.txt").display().to_string();
                 self.input("Lijst als paneel laden", "Bestand met één absoluut pad per regel:", file, Input::LoadList(a));
             }
@@ -1873,6 +1885,11 @@ impl App {
         match action {
             MenuAction::Run(line) => {
                 let (word, arg) = line.split_once(' ').unwrap_or((&line, ""));
+                // cm_* and parameter commands are gated in run_line/run_command; internal words here.
+                let internal = !word.to_ascii_lowercase().starts_with("cm_") && commands::parse_param(&line).is_none();
+                if internal && !matches!(word, "FTPMODE" | "EXITNOW") && !self.need_local() {
+                    return;
+                }
                 if !self.run_internal(word, arg.trim(), context) {
                     self.run_line(&line, context);
                 }
@@ -2182,5 +2199,6 @@ mod tests {
             expand("cat %P > %D/x; echo %N %2", Some(Path::new("/a b/c'd.txt")), Path::new("/a b"), Some(Path::new("/z"))),
             "cat '/a b/c'\\''d.txt' > '/a b'/x; echo 'c'\\''d.txt' '/z'"
         );
+        assert_eq!(expand("x %P", Some(Path::new("/m%N/f")), Path::new("/"), None), "x '/m%N/f'");
     }
 }

@@ -372,6 +372,19 @@ pub fn run(job: SysJob, protected: &[PathBuf], c: &Control) -> io::Result<SysRes
 mod tests {
     use super::*;
     #[test]
+    fn pack_and_move_keeps_sources_when_packing_fails() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("a.txt");
+        fs::write(&source, "a").unwrap();
+        let archive = temp.path().join("x.zip");
+        fs::write(&archive, "bestaand").unwrap();
+        let job = SysJob::PackMove(Box::new(Work::ZipCreate(vec![source.clone()], archive.clone(), None)), vec![source.clone()]);
+        assert!(run(job, &[], &Control::default()).is_err());
+        assert!(source.exists(), "bron mag niet naar de prullenmand als inpakken mislukt");
+        assert_eq!(fs::read(&archive).unwrap(), b"bestaand");
+    }
+
+    #[test]
     fn unpack_test_symlink_write_listing_and_binary_compare() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();

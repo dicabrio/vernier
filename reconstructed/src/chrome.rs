@@ -170,7 +170,7 @@ impl App {
                             ui.close();
                         }
                     }
-                    for (label, line) in [("Zoekopdracht opslaan…", "SAVESEARCH"), ("Hernoeming opslaan…", "SAVERENAME"), ("Mappen als synchronisatie opslaan…", "SAVESYNC"), ("Lijst als paneel laden…", "LOADLIST")] {
+                    for (label, line) in [("Zoekopdracht opslaan…", "SAVESEARCH"), ("Hernoeming opslaan…", "SAVERENAME"), ("Mappen als synchronisatie opslaan…", "SAVESYNC"), ("Lijst als paneel laden…", "LISTDIALOG")] {
                         if ui.button(label).clicked() {
                             run = Some(line.into());
                             ui.close();
