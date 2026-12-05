@@ -67,6 +67,7 @@ Dit document onderscheidt een werkend bouwblok van volledige Total Commander-par
 | Viewer | Zoeken, keuze tekstcodering (UTF-8/16, Latin-1, Windows-1252, CP437/850, Mac Roman), meerdere bestanden, externe viewer/editor/diff, koppelingen per masker | Grote of niet-passende archieven vallen terug op de tekst-/hexviewer |
 | FTP-extra's | Verborgen bestanden, ASCII/binair/auto, hervatten, downloadlijst | Loopback-FTPS-test |
 | Archiefformaten | RAR5, 7z met AES-256 (lezen), ISO/CAB/LHA/XAR/PKG/CPIO, losse gz/bz2/xz/lzma | Alleen lezen; 32 MiB invoer voor de nieuwe formaten, RAR max. 100.000 leden/512 MiB per lid/4 GiB. Niet: solide RAR4, RAR-volumes, versleutelde RAR, 7z met versleutelde namen, zstd, ARJ/ACE, schrijven van versleutelde 7z |
+| Bekende afwijkingen van Windows-TC | Opdrachten die op macOS alleen een melding of beperkte vorm hebben | `cm_SwitchArchiveEncoding` kiest de viewer-codering; ZIP-namen zonder UTF-8-vlag worden altijd als CP437 gelezen. `cm_UnloadPlugins` en `cm_FocusButtonBar` geven alleen een melding (plugins zijn losse processen; knoppen bereik je met de muis/Tab). Zoeken in plugins/archieven (`cm_SearchFor`-varianten) zoekt alleen in gewone mappen. Mapgeschiedenis vooruit/terug geldt per sessie; tabs en paden worden wel bewaard. Een knop kan meerdere opdrachten bevatten (één per regel) met `CM_WAIT ms` ertussen. Shell-opdrachten via opdrachtregel/knoppen draaien zonder interactieve terminal (⇧Enter opent Terminal) |
 
 ## Grenzen die voor alle bouwblokken gelden
 

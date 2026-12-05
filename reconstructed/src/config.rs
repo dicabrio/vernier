@@ -163,7 +163,6 @@ pub struct Config {
     pub quick_search_contains: bool,
     pub quick_filter: bool,
     pub history_limit: usize,
-    pub save_dir_history: bool,
     pub log: bool,
     pub log_file: PathBuf,
     pub confirm_exit: bool,
@@ -179,7 +178,6 @@ pub struct Config {
     pub use_ext_editor: bool,
     pub use_ext_diff: bool,
     pub packer: String,
-    pub zip_level: u8,
     pub ftp_ascii_ext: String,
     pub text_ext: String,
     // Collections
@@ -283,7 +281,6 @@ impl Default for Config {
             quick_search_contains: false,
             quick_filter: false,
             history_limit: 50,
-            save_dir_history: true,
             log: false,
             log_file: PathBuf::new(),
             confirm_exit: false,
@@ -298,7 +295,6 @@ impl Default for Config {
             use_ext_editor: false,
             use_ext_diff: false,
             packer: "zip".into(),
-            zip_level: 6,
             ftp_ascii_ext: "txt htm html css js xml csv ini sh bat".into(),
             text_ext: "txt md rs toml json xml html css js py sh c h cpp ini log csv".into(),
             buttons: default_buttons(),
@@ -372,7 +368,6 @@ impl Config {
         self.zoom = self.zoom.clamp(0.5, 3.0);
         self.thumb_size = self.thumb_size.clamp(24.0, 256.0);
         self.history_limit = self.history_limit.clamp(1, 500);
-        self.zip_level = self.zip_level.min(9);
         self.cmd_history.truncate(200);
         for list in [&mut self.buttons, &mut self.buttons2, &mut self.user_menu] {
             list.truncate(200);

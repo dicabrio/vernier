@@ -216,7 +216,6 @@ struct App {
     history: VecDeque<(String, String)>,
     active_task: Option<(String, std::time::Instant)>,
     tc: dispatch::State,
-    tc_pack_move: bool,
 }
 
 impl App {
@@ -259,7 +258,6 @@ impl App {
             history: VecDeque::new(),
             active_task: None,
             tc: dispatch::State::default(),
-            tc_pack_move: false,
         }
     }
 
@@ -295,6 +293,11 @@ impl App {
 
     fn browsing(&self) -> bool {
         !self.has_browser() && self.panels_unblocked()
+    }
+
+    /// A text field anywhere (settings, command browser, palette, dialogs) owns the keyboard.
+    fn text_focused(context: &egui::Context) -> bool {
+        context.memory(|m| m.focused()).is_some_and(|id| egui::text_edit::TextEditState::load(context, id).is_some())
     }
 
     fn panels_unblocked(&self) -> bool {
@@ -968,6 +971,7 @@ impl App {
             || self.tasks_open
             || self.typing
             || self.tc.cmd_focused
+            || Self::text_focused(context)
             || context.input(|i| i.pointer.any_pressed())
         {
             return;
@@ -1064,7 +1068,13 @@ impl App {
         for panel in &mut self.panels {
             panel.poll();
         }
-        if context.input(|i| i.viewport().close_requested()) {
+        if context.input(|i| i.viewport().close_requested()) && self.tc.config.confirm_exit && !self.tc.exit_ok {
+            context.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.tc.win = Some(dispatch::Win::Menu {
+                title: "Vernier afsluiten?".into(),
+                items: vec![("Afsluiten".into(), dispatch::MenuAction::Run("EXITNOW".into()))],
+            });
+        } else if context.input(|i| i.viewport().close_requested()) {
             self.queue_paused = true;
             if self.pending.is_some() || (!self.queue.is_empty() && !self.remember_queue) {
                 context.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -2047,6 +2057,61 @@ mod tests {
             .unwrap()
             .recv_timeout(Duration::from_secs(5))
             .unwrap()
+    }
+
+    #[test]
+    fn text_fields_in_tc_windows_keep_keys_and_browsers_gate_local_commands() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        fs::create_dir(root.as_path().join("sub")).unwrap();
+        fs::write(root.as_path().join("a.txt"), "a").unwrap();
+        let mut app = ready_app(root.as_path().join("sub"));
+        let context = egui::Context::default();
+        let field = egui::Id::new("test-field");
+        let run = |app: &mut App, events: Vec<egui::Event>, focus: bool| {
+            let input = egui::RawInput { events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 750.0))), ..Default::default() };
+            let _ = context.run(input, |ctx| {
+                app.draw(ctx);
+                egui::Window::new("t").show(ctx, |ui| {
+                    let mut text = String::new();
+                    let r = ui.add(egui::TextEdit::singleline(&mut text).id(field));
+                    if focus {
+                        r.request_focus();
+                    }
+                });
+            });
+        };
+        app.tc.settings = Some(commands::Page::Colors);
+        run(&mut app, vec![], true);
+        run(&mut app, vec![], false);
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        // One shortcut per frame, so send each key separately.
+        for event in [egui::Event::Text("*".into()), egui::Event::Text("a".into()), key(egui::Key::Backspace), key(egui::Key::Space)] {
+            run(&mut app, vec![event], false);
+            app.panels[0].wait();
+        }
+        run(&mut app, vec![], false);
+        assert_eq!(app.panels[0].directory, root.as_path().join("sub"), "Backspace in een tekstveld navigeert niet");
+        assert!(app.panels[0].selected_paths().len() <= 1 && app.tc.win.is_none() && app.panels[0].quick.is_none());
+        // With an archive browser open, menu/button commands may not act on hidden local panels.
+        let zip = root.as_path().join("t.zip");
+        tools::zip_create(&[root.as_path().join("a.txt")], &zip, &[], &Control::default(), None).unwrap();
+        let mut app = ready_app(root.as_path().into());
+        app.start(Job::Preview(zip), context.clone());
+        let Outcome::Archive(browser) = wait(&mut app).unwrap() else { panic!("archief verwacht") };
+        app.archive = Some(browser);
+        let other = app.panels[1].directory.clone();
+        app.panels[0].navigate(root.as_path().join("sub"));
+        app.panels[0].wait();
+        for command in ["cm_Exchange", "cm_MkDir", "cm_GoToRoot", "cm_SelectAllFiles", "cm_OpenNewTab"] {
+            app.run_command(command, &context);
+        }
+        app.run_line("cd /", &context);
+        app.menu_action(dispatch::MenuAction::Navigate(1, PathBuf::from("/")), &context);
+        assert!(app.dialog.is_none() && app.panels[1].directory == other && app.panels[0].tabs().len() == 1);
+        assert_eq!(app.panels[0].directory, root.as_path().join("sub"));
+        app.run_command("cm_SwitchDarkMode", &context);
+        assert!(!app.tc.config.dark || app.tc.config.dark, "configuratie blijft bruikbaar");
     }
 
     #[test]

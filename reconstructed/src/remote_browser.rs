@@ -206,8 +206,9 @@ impl Browser {
     pub fn show_hidden(&self) -> bool {
         self.show_hidden
     }
-    pub fn set_transfer_mode(&mut self, mode: tools::TransferMode) {
+    pub fn set_transfer_mode(&mut self, mode: tools::TransferMode, ascii_extensions: &str) {
         self.remote.transfer.mode = mode;
+        self.remote.transfer.ascii_extensions = ascii_extensions.split([' ', ',', ';']).filter(|e| !e.is_empty()).collect::<Vec<_>>().join(",");
     }
     /// Adds checked, visible files with a known size; returns how many were new.
     pub fn add_selection_to_list(&mut self) -> usize {
@@ -677,7 +678,7 @@ mod tests {
         assert!(
             matches!(browser.resume_event(), Some(Event::Resume(name, local)) if name == ".env" && local == ".env")
         );
-        browser.set_transfer_mode(tools::TransferMode::Ascii);
+        browser.set_transfer_mode(tools::TransferMode::Ascii, "txt,htm,html,css,js,xml,csv,ini,sh,bat");
         assert!(browser.remote.transfer.mode == tools::TransferMode::Ascii);
         let filler = browser.entries[1].clone();
         browser.download_list = (0..LIST_LIMIT)

@@ -99,7 +99,10 @@ pub struct State {
     pub view_list: Vec<PathBuf>,
     pub palette: Option<String>,
     pub hotkeys: Vec<(egui::Modifiers, egui::Key, String)>,
-    pub waiting: Vec<(Instant, String)>,
+    pub wait_until: Option<Instant>,
+    pub script: std::collections::VecDeque<String>,
+    pub exit_ok: bool,
+    window_applied: bool,
     pub cmd_focused: bool,
     pub browser_key: String,
     pub viewer_find: String,
@@ -130,7 +133,10 @@ impl Default for State {
             view_list: vec![],
             palette: None,
             hotkeys: vec![],
-            waiting: vec![],
+            wait_until: None,
+            script: Default::default(),
+            exit_ok: false,
+            window_applied: false,
             cmd_focused: false,
             browser_key: String::new(),
             viewer_find: String::new(),
@@ -170,7 +176,7 @@ impl App {
         self.tc.config_gen += 1;
     }
 
-    fn need_local(&mut self) -> bool {
+    pub fn need_local(&mut self) -> bool {
         if self.has_browser() {
             self.status = "Sluit eerst de archief-/externe browser voor deze opdracht".into();
             return false;
@@ -384,6 +390,9 @@ impl App {
             self.run_command(line, context);
             return;
         }
+        if (commands::parse_param(line).is_some() || line == "cd" || line.starts_with("cd ")) && !self.need_local() {
+            return;
+        }
         if let Some(param) = commands::parse_param(line) {
             self.run_param(param, context);
             return;
@@ -402,6 +411,10 @@ impl App {
 
     /// Run a button/hotkey/menu target: an internal command or a shell command with parameters.
     pub fn run_button(&mut self, button: &crate::config::Button, context: &egui::Context) {
+        if button.command.contains('\n') {
+            self.tc.script.extend(button.command.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from));
+            return;
+        }
         if button.command.to_ascii_lowercase().starts_with("cm_") || commands::parse_param(&button.command).is_some() {
             self.run_line(&button.command, context);
             return;
@@ -425,6 +438,9 @@ impl App {
             return;
         }
         match commands::parse(name) {
+            Some(op) if !Self::always_allowed(op) && (self.has_browser() || !self.panels_unblocked()) => {
+                self.status = format!("{name}: sluit eerst de archief-/externe browser of het open venster");
+            }
             Some(op) => {
                 self.log(&format!("Opdracht {name}"));
                 self.execute(op, context);
@@ -659,12 +675,21 @@ impl App {
                         .and_then(|p| p.file_stem())
                         .map(|s| format!("{}.{}", s.to_string_lossy(), self.tc.config.packer))
                         .unwrap_or_else(|| "archief.zip".into());
-                    toolbox.set_output(&name);
-                    toolbox.connections = self.connections.clone();
-                    self.toolbox = Some(toolbox);
-                    self.tc_pack_move = moving;
                     if moving {
-                        self.status = "Inpakken en daarna bronnen naar prullenmand: bevestig in Gereedschappen".into();
+                        // cm_MoveToArchive: pack into the other panel, then sources to the Trash (one confirmation).
+                        if self.need_idle() && let Some(sources) = self.selection() {
+                            let archive = self.panels[1 - a].directory.join(&name);
+                            let work = match self.tc.config.packer.as_str() {
+                                "tar" | "tgz" => Work::TarCreate(sources.clone(), archive),
+                                "7z" => Work::SevenCreate(sources.clone(), archive),
+                                _ => Work::ZipCreate(sources.clone(), archive, None),
+                            };
+                            self.mutate(SysJob::PackMove(Box::new(work), sources));
+                        }
+                    } else {
+                        toolbox.set_output(&name);
+                        toolbox.connections = self.connections.clone();
+                        self.toolbox = Some(toolbox);
                     }
                 }
             }
@@ -762,7 +787,7 @@ impl App {
                 }
             }
             Op::SaveDirHistory => {
-                self.tc.config.save_dir_history = true;
+                // Tabs/paths are saved; the back/forward history itself is per session.
                 self.persist();
             }
             // ---------- network ----------
@@ -1013,7 +1038,9 @@ impl App {
             }
             Op::FtpDisconnect => {
                 if self.remote_browser.take().is_some() || self.other_remote_browser.take().is_some() {
-                    self.control.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+                    if self.pending.is_some() {
+                        self.control.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                     self.status = "Externe verbinding gesloten".into();
                 }
             }
@@ -1025,8 +1052,12 @@ impl App {
                 None => self.status = "Geen externe browser open".into(),
             },
             Op::FtpAbort => {
-                self.control.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
-                self.status = "Externe opdracht wordt afgebroken".into();
+                if self.pending.is_some() {
+                    self.control.cancelled.store(true, std::sync::atomic::Ordering::Relaxed);
+                    self.status = "Lopende opdracht wordt afgebroken".into();
+                } else {
+                    self.status = "Er loopt geen opdracht".into();
+                }
             }
             Op::FtpResume => {
                 let event = self.remote_browser.as_ref().and_then(|b| b.resume_event());
@@ -1339,6 +1370,44 @@ impl App {
         Some(expand(field(assoc), Some(&file), &panel.directory, None))
     }
 
+    /// Commands that never touch the local panels and stay usable with a browser or dialog open.
+    fn always_allowed(op: Op) -> bool {
+        matches!(
+            op,
+            Op::Config(_)
+                | Op::SaveSettings
+                | Op::HelpIndex
+                | Op::Keyboard
+                | Op::Register
+                | Op::Homepage
+                | Op::CheckUpdates
+                | Op::About
+                | Op::Exit
+                | Op::Minimize
+                | Op::Maximize
+                | Op::RestoreWindow
+                | Op::CommandBrowser
+                | Op::Toggle(_)
+                | Op::DarkMode(_)
+                | Op::Zoom(_)
+                | Op::Separator(_)
+                | Op::TransferManager
+                | Op::InternalAssociate
+                | Op::SeparateQuickView
+                | Op::ClearCmd
+                | Op::PrevCmd
+                | Op::NextCmd
+                | Op::CmdHistory
+                | Op::FtpHidden
+                | Op::FtpAbort
+                | Op::FtpDisconnect
+                | Op::FtpResume
+                | Op::FtpMode
+                | Op::FtpAddToList
+                | Op::FtpDownloadList
+        )
+    }
+
     fn open_toolbox(&mut self, page: &str) {
         if !self.need_local() {
             return;
@@ -1460,6 +1529,15 @@ impl App {
     fn run_internal(&mut self, word: &str, arg: &str, context: &egui::Context) -> bool {
         let a = self.active;
         match word {
+            "NEWFILE" if self.editor.is_some() || !self.need_local() => {
+                if self.editor.is_some() {
+                    self.status = "Sluit eerst de open editor".into();
+                }
+            }
+            "EXITNOW" => {
+                self.tc.exit_ok = true;
+                context.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
             "NEWFILE" => {
                 let path = self.panels[a].directory.join(arg);
                 self.editor = Some(crate::editor::Editor::new(crate::editor::Document::new(path)));
@@ -1515,7 +1593,7 @@ impl App {
                 };
                 match self.remote_browser.as_mut() {
                     Some(b) => {
-                        b.set_transfer_mode(mode);
+                        b.set_transfer_mode(mode, &self.tc.config.ftp_ascii_ext);
                         self.status = format!("FTP-modus: {arg}");
                     }
                     None => self.status = "Geen externe browser open".into(),
@@ -1605,7 +1683,7 @@ impl App {
                 self.select_with_mask(index, !unselect, What::Both, &masks);
             }
             Param::Wait(ms) => {
-                self.tc.waiting.push((Instant::now() + std::time::Duration::from_millis(ms.min(60_000)), String::new()));
+                self.tc.wait_until = Some(Instant::now() + std::time::Duration::from_millis(ms.min(60_000)));
             }
             Param::SaveTabs { file, which } => {
                 let path = self.resolve_path(&file);
@@ -1803,7 +1881,11 @@ impl App {
                 self.tc.cmdline = text;
                 self.tc.focus_cmdline = true;
             }
-            MenuAction::Navigate(side, path) => self.panels[side].navigate(path),
+            MenuAction::Navigate(side, path) => {
+                if self.need_local() {
+                    self.panels[side].navigate(path);
+                }
+            }
         }
     }
 
@@ -1945,7 +2027,30 @@ impl App {
             self.tc.config.sanitize();
             self.apply_look(context);
         }
-        self.tc.waiting.retain(|(until, _)| *until > now);
+        if self.tc.wait_until.is_some_and(|t| t <= now) {
+            self.tc.wait_until = None;
+        }
+        // Multi-line buttons run one command per frame; CM_WAIT and running jobs pause the sequence.
+        if self.tc.wait_until.is_none() && self.pending.is_none() && self.tc.win.is_none() && self.dialog.is_none()
+            && let Some(line) = self.tc.script.pop_front()
+        {
+            self.run_line(&line, context);
+        }
+        if !self.tc.script.is_empty() {
+            context.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        let c = &mut self.tc.config;
+        if c.save_window {
+            if !self.tc.window_applied {
+                self.tc.window_applied = true;
+                if let Some([x, y, w, h]) = c.window {
+                    context.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
+                    context.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
+                }
+            } else if let Some((outer, inner)) = context.input(|i| i.viewport().outer_rect.zip(i.viewport().inner_rect)) {
+                c.window = Some([outer.min.x, outer.min.y, inner.width(), inner.height()]);
+            }
+        }
         self.poll_quick(context);
     }
 

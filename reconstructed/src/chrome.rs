@@ -115,7 +115,7 @@ fn edit_list<T: Default>(ui: &mut egui::Ui, id: &str, items: &mut Vec<T>, mut ro
 
 fn button_row(ui: &mut egui::Ui, b: &mut Button) {
     ui.add(egui::TextEdit::singleline(&mut b.label).hint_text("Tekst").desired_width(120.0));
-    ui.add(egui::TextEdit::singleline(&mut b.command).hint_text("cm_… of programma").desired_width(200.0));
+    ui.add(egui::TextEdit::multiline(&mut b.command).hint_text("cm_… of programma (meerdere regels = reeks, CM_WAIT ms)").desired_rows(1).desired_width(200.0));
     ui.add(egui::TextEdit::singleline(&mut b.params).hint_text("Parameters (%P %N %D %2)").desired_width(160.0));
 }
 
@@ -444,6 +444,9 @@ impl App {
         if let Some(command) = command {
             self.active = index;
             self.menu_action(MenuAction::Run(command), context);
+        }
+        if (other.is_some() || drop.is_some()) && !self.need_local() {
+            return;
         }
         if let Some(path) = other {
             self.panels[1 - index].navigate(path);
@@ -940,7 +943,6 @@ impl App {
                         }
                         Page::History => {
                             ui.add(egui::Slider::new(&mut c.history_limit, 5..=200).text("Mapgeschiedenis"));
-                            ui.checkbox(&mut c.save_dir_history, "Geschiedenis bewaren");
                             if ui.button("Opdrachtgeschiedenis wissen").clicked() {
                                 c.cmd_history.clear();
                             }
@@ -952,7 +954,6 @@ impl App {
                                     ui.radio_value(&mut c.packer, f.to_string(), f);
                                 }
                             });
-                            ui.add(egui::Slider::new(&mut c.zip_level, 0..=9).text("ZIP-compressie"));
                         }
                         Page::Confirmation => {
                             ui.checkbox(&mut c.confirm_exit, "Bevestigen bij afsluiten");
