@@ -5,7 +5,7 @@ mod tests;
 use crate::{
     archive, files,
     operations::{Control, FileVersion, error, file_version},
-    tar_archive,
+    tar_archive, tools,
 };
 use std::{
     fs,
@@ -209,7 +209,17 @@ fn version(path: &Path, expected: FileVersion) -> io::Result<()> {
     }
     Ok(())
 }
-fn transcode(path: &Path, expected: FileVersion, output: &Path, c: &Control) -> io::Result<()> {
+type Sizes = std::collections::HashMap<PathBuf, u64>;
+/// Decodes into a private TAR. Encrypted content without a key is an error, except for
+/// `list_only`, which writes empty members and returns the real sizes for the browser.
+fn transcode(
+    path: &Path,
+    expected: FileVersion,
+    output: &Path,
+    key: Option<&tools::ZipPassword>,
+    list_only: bool,
+    c: &Control,
+) -> io::Result<Option<Sizes>> {
     c.check()?;
     let file = fs::OpenOptions::new()
         .read(true)
@@ -240,11 +250,18 @@ fn transcode(path: &Path, expected: FileVersion, output: &Path, c: &Control) -> 
         control: c,
         deadline,
     };
-    let password = sevenz_rust2::Password::empty();
+    let password = key.map_or_else(sevenz_rust2::Password::empty, |key| key.text().into());
     // Header output is preflighted separately; dictionary limits are not process-memory limits.
     let archive = sevenz_rust2::Archive::read_with_memory_limit(&mut input, &password, 16 * 1024)
         .map_err(io::Error::other)?;
     validate(&archive, c)?;
+    let encrypted = (0..archive.files.len()).any(|i| archive.is_file_encrypted(i));
+    let names_only = encrypted && key.is_none();
+    if names_only && !list_only {
+        return Err(error(
+            "Versleutelde 7z: open het archief in de archiefbrowser en stel een wachtwoord in",
+        ));
+    }
     let output = Output {
         file: fs::OpenOptions::new()
             .write(true)
@@ -271,13 +288,13 @@ fn transcode(path: &Path, expected: FileVersion, output: &Path, c: &Control) -> 
             } else {
                 tar::EntryType::Regular
             });
-            header.set_size(entry.size);
+            header.set_size(if names_only { 0 } else { entry.size });
             header.set_mode(if entry.is_directory { 0o755 } else { 0o644 });
             header.set_uid(0);
             header.set_gid(0);
             header.set_mtime(0);
             let mut checked = Checked {
-                inner: data,
+                inner: if names_only { &mut io::empty() } else { data },
                 control: c,
                 deadline,
             };
@@ -293,6 +310,9 @@ fn transcode(path: &Path, expected: FileVersion, output: &Path, c: &Control) -> 
     };
     for index in 0..archive.blocks.len() {
         c.check()?;
+        if names_only {
+            break;
+        }
         sevenz_rust2::BlockDecoder::new_with_memory_limit(
             1,
             64 * 1024,
@@ -302,10 +322,19 @@ fn transcode(path: &Path, expected: FileVersion, output: &Path, c: &Control) -> 
             &mut input,
         )
         .for_each_entries(&mut append)
-        .map_err(io::Error::other)?;
+        .map_err(|e| {
+            if encrypted {
+                // 7z has no password verifier: a wrong key surfaces as a decoder/CRC error.
+                error(format!(
+                    "7z-ontsleuteling mislukt: verkeerd wachtwoord of beschadigde gegevens ({e})"
+                ))
+            } else {
+                io::Error::other(e)
+            }
+        })?;
     }
     for (index, entry) in archive.files.iter().enumerate() {
-        if archive.stream_map.file_block_index[index].is_none() {
+        if names_only || archive.stream_map.file_block_index[index].is_none() {
             append(entry, &mut io::empty()).map_err(io::Error::other)?;
         }
     }
@@ -316,7 +345,14 @@ fn transcode(path: &Path, expected: FileVersion, output: &Path, c: &Control) -> 
     tar.into_inner()?.file.sync_all()?;
     version(path, expected)?;
     c.check()?;
-    Ok(())
+    if !names_only {
+        return Ok(None);
+    }
+    let mut sizes = Sizes::new();
+    for entry in &archive.files {
+        sizes.insert(tar_archive::safe(Path::new(&entry.name))?, entry.size);
+    }
+    Ok(Some(sizes))
 }
 
 fn check_header_budget(bytes: &[u8]) -> io::Result<()> {
@@ -384,7 +420,7 @@ fn check_header_budget(bytes: &[u8]) -> io::Result<()> {
             .any(|coder| metadata.blocks[0].get_unpack_size_for_coder(coder) > 1024 * 1024)
     {
         return Err(error(
-            "7z-header: maximaal 1 MiB uitgepakt, één blok/vier coders; geen versleuteling",
+            "7z-header: maximaal 1 MiB uitgepakt, één blok/vier coders; versleutelde bestandsnamen niet ondersteund",
         ));
     }
     Ok(())
@@ -395,13 +431,12 @@ fn validate(archive: &sevenz_rust2::Archive, c: &Control) -> io::Result<()> {
         return Err(error("7z bevat te veel leden/blokken"));
     }
     let mut total = 0u64;
-    for (i, entry) in archive.files.iter().enumerate() {
+    for entry in &archive.files {
         c.check()?;
         let name = tar_archive::safe(Path::new(&entry.name))?;
         let kind = (entry.windows_attributes >> 16) & 0o170000;
         if name.as_os_str().is_empty()
             || entry.is_anti_item
-            || archive.is_file_encrypted(i)
             || (entry.has_windows_attributes
                 && (entry.windows_attributes & 0x400 != 0
                     || ![0, 0o040000, 0o100000].contains(&kind)))
@@ -412,7 +447,7 @@ fn validate(archive: &sevenz_rust2::Archive, c: &Control) -> io::Result<()> {
             || (entry.size > 0 && !entry.has_crc)
         {
             return Err(error(
-                "7z: versleuteling, links/speciale types, anti-items of ontbrekende bestands-CRC niet ondersteund",
+                "7z: links/speciale types, anti-items of ontbrekende bestands-CRC niet ondersteund",
             ));
         }
         total = total.saturating_add(entry.size);
@@ -435,19 +470,26 @@ fn validate(archive: &sevenz_rust2::Archive, c: &Control) -> io::Result<()> {
     Ok(())
 }
 
+/// Entries plus whether content is encrypted (then listed from headers only, CRCs at read time).
 pub(crate) fn inventory(
     path: &Path,
     expected: FileVersion,
     c: &Control,
-) -> io::Result<Vec<archive::Entry>> {
+) -> io::Result<(Vec<archive::Entry>, bool)> {
     let temp = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()?;
     let tar = temp.path().join("decoded.tar");
-    transcode(path, expected, &tar, c)?;
-    let entries = tar_archive::inventory(&tar, file_version(&fs::metadata(&tar)?), c)?;
+    let sizes = transcode(path, expected, &tar, None, true, c)?;
+    let mut entries = tar_archive::inventory(&tar, file_version(&fs::metadata(&tar)?), c)?;
     version(path, expected)?;
-    Ok(entries)
+    if let Some(sizes) = &sizes {
+        for entry in entries.iter_mut().filter(|entry| !entry.directory) {
+            entry.size = sizes.get(&entry.path).copied().unwrap_or(0);
+            entry.encrypted = true;
+        }
+    }
+    Ok((entries, sizes.is_some()))
 }
 
 pub fn extract(
@@ -466,7 +508,7 @@ pub fn extract(
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(destination.parent().ok_or_else(|| error("Geen doelmap"))?)?;
     let tar = temp.path().join("decoded.tar");
-    transcode(source, expected, &tar, c)?;
+    transcode(source, expected, &tar, None, false, c)?;
     let payload = temp.path().join("payload");
     tar_archive::process(&tar, Some(&payload), &[], c)?;
     version(source, expected)?;
@@ -495,7 +537,14 @@ pub(crate) fn extract_selected(
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(destination.parent().ok_or_else(|| error("Geen doelmap"))?)?;
     let tar = temp.path().join("decoded.tar");
-    transcode(&source.path, source.version, &tar, c)?;
+    transcode(
+        &source.path,
+        source.version,
+        &tar,
+        source.password.as_ref(),
+        false,
+        c,
+    )?;
     let mut decoded = source.clone();
     decoded.path = tar;
     decoded.version = file_version(&fs::metadata(&decoded.path)?);

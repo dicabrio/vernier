@@ -161,12 +161,12 @@ impl Work {
                 destination.display()
             ),
             Self::RarExtract(source, path) => format!(
-                "RAR4 {} uitpakken naar NIEUWE map {}; native macOS-lezer, private TAR-staging tot 4 GiB + 128 MiB, geen RAR5/wachtwoorden/volumes/metadataherstel.",
+                "{} (RAR/ISO/CAB/LHA/XAR/CPIO/gz/bz2/xz) uitpakken naar NIEUWE map {}; native macOS-lezer in sandbox, private TAR-staging tot 4 GiB + 128 MiB, geen wachtwoorden/RAR-volumes/metadataherstel.",
                 source.display(),
                 path.display()
             ),
             Self::SevenExtract(source, path) => format!(
-                "7z uitpakken: {} → NIEUWE map {}. Bron maximaal 32 MiB; geen wachtwoorden of metadataherstel. Private plaintext-TAR-staging.",
+                "7z uitpakken: {} → NIEUWE map {}. Bron maximaal 32 MiB; geen metadataherstel. Versleutelde 7z alleen via de archiefbrowser. Private plaintext-TAR-staging.",
                 source.display(),
                 path.display()
             ),

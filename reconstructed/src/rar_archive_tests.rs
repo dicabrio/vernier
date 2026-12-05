@@ -267,7 +267,10 @@ fn rar_rejects_corruption_unsafe_names_limits_versions_and_cancellation() -> io:
         assert!(preflight(&bad, &c).is_err());
     }
     for length in 0..valid.len() {
-        assert!(preflight(&valid[..length], &c).is_err(), "{length}");
+        // Without the optional end header a cut at the member boundary is a valid archive.
+        if ![20, valid.len() - 7].contains(&length) {
+            assert!(preflight(&valid[..length], &c).is_err(), "{length}");
+        }
     }
     assert!(preflight(b"Rar!\x1a\x07\x01\x00", &c).is_err());
     let mut huge = valid.clone();
@@ -294,5 +297,349 @@ fn rar_rejects_corruption_unsafe_names_limits_versions_and_cancellation() -> io:
     c.cancelled
         .store(true, std::sync::atomic::Ordering::Relaxed);
     assert!(archive::Browser::load(&path, &c).is_err());
+    Ok(())
+}
+
+fn vint(mut n: u64) -> Vec<u8> {
+    let mut out = vec![];
+    loop {
+        let byte = (n & 0x7f) as u8;
+        n >>= 7;
+        if n == 0 {
+            out.push(byte);
+            return out;
+        }
+        out.push(byte | 0x80);
+    }
+}
+fn sized5(header: Vec<u8>) -> Vec<u8> {
+    let mut sized = vint(header.len() as u64);
+    sized.extend(header);
+    let mut out = crc32fast::hash(&sized).to_le_bytes().to_vec();
+    out.extend(sized);
+    out
+}
+/// RAR5 store archive per the RAR 5.0 technote; cross-checked with libarchive and 7-Zip (7zz t).
+fn rar5(
+    entries: &[(&str, &[u8], bool)],
+    archive_flags: u64,
+    block_flags: u64,
+    extra: &[u8],
+) -> Vec<u8> {
+    let mut out = b"Rar!\x1a\x07\x01\x00".to_vec();
+    out.extend(sized5([vint(1), vint(0), vint(archive_flags)].concat()));
+    for (name, data, directory) in entries {
+        let mut header = vint(2);
+        header.extend(vint(block_flags | 2 | u64::from(!extra.is_empty())));
+        if !extra.is_empty() {
+            header.extend(vint(extra.len() as u64));
+        }
+        header.extend(vint(data.len() as u64));
+        header.extend(vint(if *directory { 1 } else { 4 }));
+        header.extend(vint(data.len() as u64));
+        header.extend(vint(if *directory { 0o40755 } else { 0o100644 }));
+        if !directory {
+            header.extend(crc32fast::hash(data).to_le_bytes());
+        }
+        header.extend(vint(0)); // store
+        header.extend(vint(1)); // Unix
+        header.extend(vint(name.len() as u64));
+        header.extend(name.as_bytes());
+        header.extend(extra);
+        out.extend(sized5(header));
+        out.extend(*data);
+    }
+    out.extend(sized5([vint(5), vint(0), vint(0)].concat()));
+    out
+}
+fn check_roundtrip(path: &Path, expected: &[(&str, &[u8])]) -> io::Result<()> {
+    let c = Control::default();
+    let browser = archive::Browser::load(path, &c)?;
+    for (name, _) in expected {
+        let entry = browser
+            .entries()
+            .into_iter()
+            .find(|e| e.path == Path::new(name))
+            .unwrap_or_else(|| {
+                let names: Vec<_> = browser.entries().iter().map(|e| e.path.clone()).collect();
+                panic!("{} mist {name}: {names:?}", path.display())
+            });
+        archive::preview(&browser.source, entry, &c)?;
+    }
+    let mut out = path.as_os_str().to_owned();
+    out.push(".out");
+    let out = PathBuf::from(out);
+    crate::work::run(
+        crate::work::Work::RarExtract(path.to_path_buf(), out.clone()),
+        &[],
+        &c,
+    )?;
+    for (name, data) in expected {
+        assert_eq!(fs::read(out.join(name))?, *data, "{}", path.display());
+    }
+    Ok(())
+}
+const SAMPLE: &[(&str, &[u8], bool)] = &[
+    ("folder", b"", true),
+    ("folder/data.bin", &[0, 255, 1, 10], false),
+    ("text.txt", b"hello", false),
+    ("empty", b"", false),
+    ("é.txt", b"unicode", false),
+];
+#[test]
+fn rar5_and_relaxed_rar4_read_and_refuse_volumes_encryption() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let c = Control::default();
+    let expected = [
+        ("folder/data.bin", &[0u8, 255, 1, 10][..]),
+        ("text.txt", b"hello"),
+        ("empty", b""),
+        // macOS libarchive stores RAR5 UTF-8 names decomposed (NFD).
+        ("e\u{301}.txt", b"unicode"),
+    ];
+    let path = tmp.path().join("five.rar");
+    let valid = rar5(SAMPLE, 0, 0, &[]);
+    fs::write(&path, &valid)?;
+    check_roundtrip(&path, &expected)?;
+    assert_eq!(archive::Browser::load(&path, &c)?.entries().len(), 5);
+    assert!(!archive::writable_format(&path));
+    // Solid archive flag is fine for libarchive.
+    fs::write(&path, rar5(SAMPLE, 4, 0, &[]))?;
+    assert_eq!(archive::Browser::load(&path, &c)?.entries().len(), 5);
+    let crypt = [vint(1), vint(0), vint(0), vec![15], vec![0; 32]].concat();
+    let crypt = [vint(crypt.len() as u64), crypt].concat();
+    for (bad, message) in [
+        (rar5(SAMPLE, 1, 0, &[]), "volumes"),
+        (rar5(SAMPLE, 0, 8, &[]), "volumes"),
+        (rar5(SAMPLE, 0, 0x10, &[]), "volumes"),
+        (rar5(SAMPLE, 0, 0, &crypt), "Versleutelde"),
+    ] {
+        fs::write(&path, &bad)?;
+        let error = archive::Browser::load(&path, &c).err().unwrap().to_string();
+        assert!(error.contains(message), "{error}");
+    }
+    for index in [9, 20, valid.len() - 3] {
+        let mut bad = valid.clone();
+        bad[index] ^= 1;
+        fs::write(&path, &bad)?;
+        assert!(archive::Browser::load(&path, &c).is_err(), "{index}");
+    }
+    for length in [8, 20, valid.len() / 2] {
+        fs::write(&path, &valid[..length])?;
+        assert!(archive::Browser::load(&path, &c).is_err(), "{length}");
+    }
+    fs::write(&path, rar5(&[("../escape", b"x", false)], 0, 0, &[]))?;
+    assert!(archive::Browser::load(&path, &c).is_err());
+    // RAR4: a missing end header is accepted; solid (libarchive 3.7.4 cannot) and encryption
+    // are refused with a clear message.
+    let four = tmp.path().join("four.rar");
+    let mut plain = fixture(&[("safe", b"payload", false)]);
+    plain.truncate(plain.len() - 7);
+    fs::write(&four, &plain)?;
+    check_roundtrip(&four, &[("safe", b"payload")])?;
+    let end = 20 + u16::from_le_bytes([plain[25], plain[26]]) as usize;
+    for (flags, message) in [(0x8010u16, "Solid"), (0x8004, "Versleutelde")] {
+        let mut bad = plain.clone();
+        bad[23..25].copy_from_slice(&flags.to_le_bytes());
+        let crc = (crc32fast::hash(&bad[22..end]) as u16).to_le_bytes();
+        bad[20..22].copy_from_slice(&crc);
+        fs::write(&four, &bad)?;
+        let error = archive::Browser::load(&four, &c).err().unwrap().to_string();
+        assert!(error.contains(message), "{error}");
+    }
+    Ok(())
+}
+
+fn run(program: &str, args: &[&str], dir: &Path) -> io::Result<()> {
+    let output = std::process::Command::new(program)
+        .args(args)
+        .current_dir(dir)
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{program} {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+/// Uncompressed single-folder CAB (cross-checked with libarchive and 7zz).
+fn cab(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let blob: Vec<u8> = files.iter().flat_map(|(_, d)| d.iter().copied()).collect();
+    let mut entries = vec![];
+    let mut offset = 0u32;
+    for (name, data) in files {
+        entries.extend((data.len() as u32).to_le_bytes());
+        entries.extend(offset.to_le_bytes());
+        entries.extend([0, 0, 0x21, 0x58, 0, 0, 0x20, 0]); // folder 0, DOS date, archive attribute
+        entries.extend(name.as_bytes());
+        entries.push(0);
+        offset += data.len() as u32;
+    }
+    let data_start = 44 + entries.len() as u32;
+    let total = data_start + 8 + blob.len() as u32;
+    let mut out = b"MSCF".to_vec();
+    for value in [0, total, 0, 44, 0] {
+        out.extend(value.to_le_bytes());
+    }
+    out.extend([3, 1]);
+    for value in [1u16, files.len() as u16, 0, 0, 0] {
+        out.extend(value.to_le_bytes());
+    }
+    out.extend(data_start.to_le_bytes());
+    out.extend([1, 0, 0, 0]); // one CFDATA block, no compression
+    out.extend(entries);
+    out.extend(0u32.to_le_bytes()); // checksum 0 = not computed
+    out.extend((blob.len() as u16).to_le_bytes());
+    out.extend((blob.len() as u16).to_le_bytes());
+    out.extend(blob);
+    out
+}
+/// Level-0 `-lh0-` (store) LHA (cross-checked with libarchive and 7zz).
+fn lha(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let crc16 = |data: &[u8]| {
+        let mut crc = 0u16;
+        for byte in data {
+            crc ^= u16::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xa001
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        crc
+    };
+    let mut out = vec![];
+    for (name, data) in files {
+        let mut body = b"-lh0-".to_vec();
+        body.extend((data.len() as u32).to_le_bytes());
+        body.extend((data.len() as u32).to_le_bytes());
+        body.extend(0x58210000u32.to_le_bytes());
+        body.extend([0x20, 0, name.len() as u8]);
+        body.extend(name.as_bytes());
+        body.extend(crc16(data).to_le_bytes());
+        out.push(body.len() as u8);
+        out.push(body.iter().fold(0u8, |sum, b| sum.wrapping_add(*b)));
+        out.extend(body);
+        out.extend(*data);
+    }
+    out.push(0);
+    out
+}
+#[test]
+fn libarchive_formats_and_compressed_streams_read_only() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let source = root.join("src");
+    fs::create_dir_all(source.join("d"))?;
+    fs::write(source.join("a.txt"), b"hello")?;
+    fs::write(source.join("d/b.bin"), [0u8, 255, 1])?;
+    let tree = [("a.txt", &b"hello"[..]), ("d/b.bin", &[0u8, 255, 1][..])];
+    for (name, args) in [
+        ("t.iso", &["--format", "iso9660"][..]),
+        ("t.xar", &["--format", "xar"]),
+        ("t.pkg", &["--format", "xar"]),
+        ("t.cpio", &["--format", "cpio"]),
+        ("n.cpio", &["--format", "newc"]),
+        ("t.tbz", &["-j"]),
+        ("t.tar.bz2", &["-j"]),
+        ("t.txz", &["-J"]),
+        ("t.tar.xz", &["-J"]),
+    ] {
+        let out = root.join(name);
+        let out = out.to_str().unwrap();
+        run(
+            "/usr/bin/tar",
+            &[&["-c"], args, &["-f", out, "a.txt", "d"]].concat(),
+            &source,
+        )?;
+        check_roundtrip(Path::new(out), &tree)?;
+    }
+    for (name, flag) in [
+        ("a.txt.gz", "-z"),
+        ("a.txt.bz2", "-j"),
+        ("a.txt.xz", "-J"),
+        ("a.txt.lzma", "--lzma"),
+    ] {
+        let out = root.join(name);
+        let out = out.to_str().unwrap();
+        run(
+            "/usr/bin/tar",
+            &["-c", "--format", "raw", flag, "-f", out, "a.txt"],
+            &source,
+        )?;
+        check_roundtrip(Path::new(out), &[("a.txt", b"hello")])?;
+    }
+    let cab_path = root.join("t.cab");
+    fs::write(
+        &cab_path,
+        cab(&[("d\\b.bin", &[0, 255, 1]), ("a.txt", b"hello")]),
+    )?;
+    check_roundtrip(&cab_path, &tree)?;
+    for name in ["t.lzh", "t.lha"] {
+        let path = root.join(name);
+        fs::write(
+            &path,
+            lha(&[("d\\b.bin", &[0, 255, 1]), ("a.txt", b"hello")]),
+        )?;
+        check_roundtrip(&path, &tree)?;
+    }
+    let c = Control::default();
+    // Content must match the extension: no mtree/other libarchive formats behind a known name.
+    let mtree = b"#mtree\n./leak type=file contents=/usr/share/dict/words\n";
+    for name in [
+        "evil.cpio",
+        "evil.iso",
+        "evil.xar",
+        "evil.rar",
+        "evil.lzh",
+        "evil.gz",
+    ] {
+        fs::write(root.join(name), mtree)?;
+        assert!(
+            archive::Browser::load(&root.join(name), &c).is_err(),
+            "{name}"
+        );
+    }
+    run(
+        "/usr/bin/tar",
+        &[
+            "-c",
+            "--format",
+            "raw",
+            "-j",
+            "-f",
+            "../evil.tbz",
+            "../evil.cpio",
+        ],
+        &source,
+    )?;
+    assert!(archive::Browser::load(&root.join("evil.tbz"), &c).is_err());
+    fs::copy(root.join("t.xar"), root.join("xar.iso"))?;
+    assert!(archive::Browser::load(&root.join("xar.iso"), &c).is_err());
+    let mut corrupt = fs::read(root.join("a.txt.gz"))?;
+    let index = corrupt.len() - 6;
+    corrupt[index] ^= 1;
+    fs::write(root.join("corrupt.gz"), corrupt)?;
+    assert!(archive::Browser::load(&root.join("corrupt.gz"), &c).is_err());
+    for (name, supported, writable) in [
+        ("x.tar.gz", true, true),
+        ("x.tgz", true, true),
+        ("x.tar.bz2", true, false),
+        ("x.iso", true, false),
+        ("x.zst", false, false),
+        ("x.tar.zst", false, false),
+        ("x.tzst", false, false),
+        ("x.arj", false, false),
+        ("x.ace", false, false),
+    ] {
+        assert_eq!(archive::supported(Path::new(name)), supported, "{name}");
+        assert_eq!(
+            archive::writable_format(Path::new(name)),
+            writable,
+            "{name}"
+        );
+    }
     Ok(())
 }
