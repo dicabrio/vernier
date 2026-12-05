@@ -7,8 +7,11 @@ mod archive_writeback;
 #[cfg(test)]
 mod browser_panels_tests;
 mod checksums;
+mod comments;
+mod config;
 mod editor;
 mod files;
+mod mask;
 #[cfg(test)]
 mod ftp_test;
 mod operations;
@@ -30,6 +33,7 @@ mod sync;
 mod tar_archive;
 mod toolbox;
 mod tools;
+mod tree;
 mod work;
 
 use eframe::egui;
@@ -1167,7 +1171,7 @@ impl App {
                         ui.add_enabled_ui(unblocked, |ui| {
                             if browser_open { ui.small("F5 gebruikt het actieve paneel: lokaal → extern uploaden, archief/extern → lokaal uitpakken/downloaden. Ctrl+Tab wisselt paneel buiten tekstinvoer; Tab bedient widgets."); }
                             let result = self.panels[index].show(ui, index, &mut self.active, &mut typing);
-                            if browser_enabled { view = view.take().or(result.map(|path| (index, path))); }
+                            if browser_enabled { view = view.take().or(result.preview.map(|path| (index, path))); }
                         });
                     });
                     if browser_open && unblocked && context.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|pos| pane.response.rect.contains(pos))) {
