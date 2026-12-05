@@ -273,7 +273,7 @@ fn archive_hits(
     if options.after.is_some() || options.before.is_some() {
         return Ok(vec![]);
     }
-    let mut hits = vec![];
+    let mut candidates = vec![];
     for entry in browser.entries() {
         c.check()?;
         if entry.directory
@@ -283,22 +283,26 @@ fn archive_hits(
         {
             continue;
         }
-        if !content.is_empty() {
-            if entry.encrypted || entry.size > 16 * 1024 * 1024 {
-                *skipped += 1;
-                continue;
-            }
-            let (_temporary, file) = crate::archive::materialize(&browser.source, entry, c)?;
-            match content_matches(&file, contents, content.len(), options.content_regex, c)? {
-                Some(true) => {}
-                Some(false) => continue,
-                None => {
-                    *skipped += 1;
-                    continue;
-                }
-            }
+        candidates.push(entry);
+    }
+    if content.is_empty() {
+        return Ok(candidates.iter().map(|e| e.path.display().to_string()).collect());
+    }
+    let (readable, unreadable): (Vec<_>, Vec<_>) = candidates.into_iter().partition(|e| !e.encrypted && e.size <= 16 * 1024 * 1024);
+    *skipped += unreadable.len();
+    // Every read of a non-ZIP archive converts the whole file; skip content search in very large ones.
+    if !readable.is_empty() && !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && fs::metadata(path)?.len() > 1 << 30 {
+        *skipped += readable.len();
+        return Ok(vec![]);
+    }
+    let (_temporary, files) = crate::archive::materialize_many(&browser.source, &readable, c)?;
+    let mut hits = vec![];
+    for (entry, file) in readable.iter().zip(files) {
+        match content_matches(&file, contents, content.len(), options.content_regex, c)? {
+            Some(true) => hits.push(entry.path.display().to_string()),
+            Some(false) => {}
+            None => *skipped += 1,
         }
-        hits.push(entry.path.display().to_string());
     }
     Ok(hits)
 }
@@ -394,6 +398,18 @@ mod tests {
         assert!(report.contains("pak.zip → binnen.md"), "{report}");
         let (_, found) = run(temp.path(), "*.md", Pattern::Wildcard, "afwezig", &options, &Control::default())?;
         assert!(found.is_empty());
+        // TAR.GZ with several members: one decode pass, only the matching member reported.
+        let dir = temp.path().join("t");
+        fs::create_dir(&dir)?;
+        for (n, text) in [("een.md", "niets"), ("twee.md", "geheim woord"), ("drie.txt", "woord")] {
+            fs::write(dir.join(n), text)?;
+        }
+        let tgz = temp.path().join("pak.tgz");
+        crate::tar_archive::create(&[dir.join("een.md"), dir.join("twee.md"), dir.join("drie.txt")], &tgz, &[], &Control::default())?;
+        fs::remove_dir_all(&dir)?;
+        let (report, found) = run(temp.path(), "*.md", Pattern::Wildcard, "woord", &options, &Control::default())?;
+        assert!(found.contains(&tgz), "{report}");
+        assert!(report.contains("pak.tgz → twee.md") && !report.contains("pak.tgz → een.md") && !report.contains("drie.txt"), "{report}");
         Ok(())
     }
 }

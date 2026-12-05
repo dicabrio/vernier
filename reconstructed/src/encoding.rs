@@ -38,9 +38,14 @@ pub fn set_zip_names(index: usize) {
 
 /// A ZIP member name: valid UTF-8 as is (flagged, ASCII or unflagged UTF-8), otherwise the chosen code page.
 pub fn zip_name(raw: &[u8]) -> String {
+    zip_name_with(raw, ZIP_NAME_CHOICES[ZIP_NAMES.load(std::sync::atomic::Ordering::Relaxed)])
+}
+
+/// C1 controls (Latin-1/Windows-1252 0x80–0x9F) become U+FFFD, so the name check does not reject the archive.
+pub fn zip_name_with(raw: &[u8], encoding: Encoding) -> String {
     match std::str::from_utf8(raw) {
         Ok(text) => text.to_owned(),
-        Err(_) => decode(raw, ZIP_NAME_CHOICES[ZIP_NAMES.load(std::sync::atomic::Ordering::Relaxed)]),
+        Err(_) => decode(raw, encoding).chars().map(|c| if ('\u{80}'..='\u{9f}').contains(&c) { '\u{fffd}' } else { c }).collect(),
     }
 }
 

@@ -616,6 +616,45 @@ pub fn nested(source: &Source, entry: &Entry, control: &Control) -> io::Result<B
     Ok(browser)
 }
 
+/// Several members at once: one decode pass for TAR/7z/RAR-route archives, per member for ZIP.
+pub(crate) fn materialize_many(
+    source: &Source,
+    entries: &[&Entry],
+    control: &Control,
+) -> io::Result<(Vec<tempfile::TempDir>, Vec<PathBuf>)> {
+    if entries.is_empty() {
+        return Ok((vec![], vec![]));
+    }
+    let batched = crate::rar_archive::supported(&source.path)
+        || crate::seven_archive::supported(&source.path)
+        || crate::tar_archive::supported(&source.path);
+    if !batched {
+        let mut temps = vec![];
+        let mut paths = vec![];
+        for entry in entries {
+            let (temp, path) = materialize(source, entry, control)?;
+            temps.push(temp);
+            paths.push(path);
+        }
+        return Ok((temps, paths));
+    }
+    if entries.iter().any(|e| e.directory || e.size > LIMIT) {
+        return Err(error("Ongeldig lid of groter dan 32 MiB"));
+    }
+    let temp = tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir()?;
+    let destination = temp.path().join("members");
+    let wanted: Vec<PathBuf> = entries.iter().map(|e| e.path.clone()).collect();
+    if crate::rar_archive::supported(&source.path) {
+        crate::rar_archive::extract_selected(source, &wanted, &destination, &[], control, LIMIT)?;
+    } else if crate::seven_archive::supported(&source.path) {
+        crate::seven_archive::extract_selected(source, &wanted, &destination, &[], control, LIMIT)?;
+    } else {
+        crate::tar_archive::extract_selected(source, &wanted, &destination, &[], control, LIMIT)?;
+    }
+    let paths = wanted.iter().map(|p| destination.join(p)).collect();
+    Ok((vec![temp], paths))
+}
+
 pub(crate) fn materialize(
     source: &Source,
     entry: &Entry,
@@ -743,15 +782,17 @@ mod tests {
         }
         fs::write(&path, bytes)?;
         let names = |browser: &Browser| browser.entries().iter().map(|e| e.path.display().to_string()).collect::<Vec<_>>();
-        crate::encoding::set_zip_names(0);
+        // Other tests reset the process-wide choice to CP437 (index 0); only that one is used here.
         let browser = Browser::load(&path, &c)?;
         assert_eq!(names(&browser), vec!["xé.txt"]);
         let entry = browser.entries()[0].clone();
         let tools::View::Text(text) = preview(&browser.source, &entry, &c)? else { panic!("tekst verwacht") };
         assert!(text.contains("inhoud"), "uitpakken vindt het lid onder dezelfde naam");
-        crate::encoding::set_zip_names(2);
-        assert_eq!(names(&Browser::load(&path, &c)?), vec!["x\u{201a}.txt"]);
-        crate::encoding::set_zip_names(0);
+        use crate::encoding::{Encoding, zip_name_with};
+        assert_eq!(zip_name_with(b"x\x82.txt", Encoding::Windows1252), "x\u{201a}.txt");
+        assert_eq!(zip_name_with(b"x\x82.txt", Encoding::Cp850), "xé.txt");
+        assert_eq!(zip_name_with(b"x\x82.txt", Encoding::Latin1), "x\u{fffd}.txt");
+        assert_eq!(zip_name_with("é.txt".as_bytes(), Encoding::Cp437), "é.txt");
         Ok(())
     }
 

@@ -799,7 +799,7 @@ impl App {
                 }
             }
             Op::SaveDirHistory => {
-                // Tabs/paths are saved; the back/forward history itself is per session.
+                // Tabs, paths and the back history (PanelState.history) are saved with the settings.
                 self.persist();
             }
             // ---------- network ----------
@@ -1417,6 +1417,7 @@ impl App {
                 | Op::FtpMode
                 | Op::FtpAddToList
                 | Op::FtpDownloadList
+                | Op::ArchiveEncoding
         )
     }
 
