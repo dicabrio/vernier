@@ -12,9 +12,11 @@ mod codec;
 mod commands;
 mod comments;
 mod config;
+mod dispatch;
 mod editor;
 mod encoding;
 mod files;
+mod jobs;
 #[cfg(test)]
 mod ftp_test;
 mod mask;
@@ -112,12 +114,14 @@ enum Job {
     Restore(PathBuf),
     Save(Box<editor::Document>, Option<PathBuf>),
     Work(Work),
+    Sys(jobs::SysJob),
 }
 
 impl Job {
     fn label(&self) -> String {
         match self {
             Self::Work(work) => work.summary(),
+            Self::Sys(job) => job.summary(),
             Self::RemotePreview(remote, entry) => format!(
                 "Extern voorbeeld: {}:{}{}",
                 remote.server, remote.path, entry.name
@@ -166,6 +170,7 @@ enum Outcome {
     Saved(editor::Document),
     Report(work::Output),
     TransferReport(work::Output),
+    Sys(jobs::SysResult),
     Image {
         path: PathBuf,
         size: [usize; 2],
@@ -209,6 +214,8 @@ struct App {
     tasks_open: bool,
     history: VecDeque<(String, String)>,
     active_task: Option<(String, std::time::Instant)>,
+    tc: dispatch::State,
+    tc_pack_move: bool,
 }
 
 impl App {
@@ -250,6 +257,8 @@ impl App {
             tasks_open: false,
             history: VecDeque::new(),
             active_task: None,
+            tc: dispatch::State::default(),
+            tc_pack_move: false,
         }
     }
 
@@ -526,6 +535,7 @@ impl App {
                 } else {
                     vec![]
                 },
+                config: self.tc.config.clone(),
                 in_flight: if self.remember_queue {
                     self.active_transfer
                         .clone()
@@ -656,6 +666,7 @@ impl App {
         self.status = "Bezig…".into();
         std::thread::spawn(move || {
             let result = match job {
+                Job::Sys(job) => jobs::run(job, &protected, &control).map(Outcome::Sys),
                 Job::Rename(source, name) => files::rename_file(&source, &name, &protected)
                     .map(|path| Outcome::Message(format!("Hernoemd: {}", path.display()))),
                 Job::Mkdir(directory, name) => {
@@ -789,7 +800,10 @@ impl App {
             self.history.push_front((heading, details));
         }
         match outcome {
-            Ok(Outcome::RemoteBrowser(browser)) => {
+            Ok(Outcome::RemoteBrowser(mut browser)) => {
+                if let Some(old) = &self.remote_browser {
+                    browser.inherit(old);
+                }
                 self.archive = None;
                 self.remote_browser = Some(browser);
                 self.status = "Externe bestandsbrowser · lijst geladen".into();
@@ -826,6 +840,7 @@ impl App {
                 self.preview = Some(preview);
                 self.status = "Tekstviewer · alleen-lezen".into();
             }
+            Ok(Outcome::Sys(result)) => self.handle_sys(result, context),
             Ok(Outcome::Message(message)) => {
                 self.status = message;
                 for panel in &mut self.panels {
@@ -1362,6 +1377,8 @@ impl App {
                     remote_browser::Event::Download(..)
                         | remote_browser::Event::DownloadTree(..)
                         | remote_browser::Event::DownloadSelection(..)
+                        | remote_browser::Event::DownloadList(..)
+                        | remote_browser::Event::Resume(..)
                         | remote_browser::Event::Upload(..)
                 )
             ))
@@ -1586,11 +1603,36 @@ impl App {
                         }
                     }
                 }
-                // Wired in the parallel main.rs rewrite (Work::RemoteListPlan / RemoteAction::Resume).
-                Some(
-                    remote_browser::Event::DownloadList(..) | remote_browser::Event::Resume(..),
-                ) => {
-                    self.status = "Nog niet gekoppeld in dit venster".into();
+                Some(remote_browser::Event::DownloadList(items, local_name)) => {
+                    let panel = &self.panels[1 - self.browser_side];
+                    if !panel.ready() {
+                        self.status = "Wacht tot het doelpaneel geladen is".into();
+                    } else {
+                        match files::rename_target(&panel.directory.join("placeholder"), &local_name) {
+                            Ok(path) => {
+                                remote.local = path;
+                                remote.action = tools::RemoteAction::Browse;
+                                self.start(Job::Work(Work::RemoteListPlan(remote, items)), context.clone());
+                            }
+                            Err(error) => self.status = format!("Ongeldige doelnaam: {error}"),
+                        }
+                    }
+                }
+                Some(remote_browser::Event::Resume(name, local_name)) => {
+                    let panel = &self.panels[1 - self.browser_side];
+                    if !panel.ready() {
+                        self.status = "Wacht tot het doelpaneel geladen is".into();
+                    } else {
+                        match files::rename_target(&panel.directory.join("placeholder"), &local_name) {
+                            Ok(path) => {
+                                remote.path.push_str(&name);
+                                remote.local = path;
+                                remote.action = tools::RemoteAction::Resume;
+                                self.confirm(Work::Remote(remote));
+                            }
+                            Err(error) => self.status = format!("Ongeldige lokale naam: {error}"),
+                        }
+                    }
                 }
                 None => {}
             }
@@ -1907,6 +1949,7 @@ fn main() -> eframe::Result {
                         app.favorites = settings.favorites;
                         app.plugins = settings.plugins;
                         app.connections = settings.connections;
+                        app.tc.config = settings.config;
                         app.settings_path = Some(path);
                     }
                     Err(error) => app.status = error.to_string(),

@@ -574,6 +574,96 @@ impl Toolbox {
     }
 }
 
+/// Entry points for the Total Commander commands (cm_SearchFor, cm_MultiRenameFiles, stored operations, ...).
+impl Toolbox {
+    pub fn at(page: &str) -> Self {
+        let mut toolbox = Self::default();
+        toolbox.page = match page {
+            "compare" | "sync" => Page::Compare,
+            "rename" => Page::Rename,
+            "archive" | "pack" | "unpack" => Page::Archive,
+            "checksums" => Page::Checksums,
+            "resume" => Page::Resume,
+            "network" => Page::Network,
+            "plugins" => Page::Plugins,
+            _ => Page::Search,
+        };
+        toolbox.archive_mode = match page {
+            "pack" => 1,
+            "unpack" => 2,
+            "diff" => 1,
+            _ => 0,
+        };
+        if page == "diff" {
+            toolbox.page = Page::Compare;
+        }
+        toolbox
+    }
+    pub fn set_output(&mut self, name: &str) {
+        self.output = name.into();
+    }
+    pub fn preset_search(&mut self, search: &crate::config::StoredSearch) {
+        self.name = search.pattern.clone();
+        self.pattern = if search.wildcard { crate::search::Pattern::Wildcard } else { crate::search::Pattern::Literal };
+        self.content = search.content.clone();
+    }
+    pub fn stored_search(&self, name: &str, root: &std::path::Path) -> crate::config::StoredSearch {
+        crate::config::StoredSearch {
+            name: name.into(),
+            root: root.into(),
+            pattern: self.name.clone(),
+            wildcard: self.pattern == crate::search::Pattern::Wildcard,
+            content: self.content.clone(),
+        }
+    }
+    pub fn preset_rename(&mut self, rename: &crate::config::StoredRename) {
+        self.page = Page::Rename;
+        self.find = rename.find.clone();
+        self.replace = rename.replace.clone();
+        self.prefix = rename.prefix.clone();
+        self.number = rename.number;
+        self.rename_regex = rename.regex;
+    }
+    pub fn stored_rename(&self, name: &str) -> crate::config::StoredRename {
+        crate::config::StoredRename {
+            name: name.into(),
+            find: self.find.clone(),
+            replace: self.replace.clone(),
+            prefix: self.prefix.clone(),
+            number: self.number,
+            regex: self.rename_regex,
+        }
+    }
+    pub fn page_name(&self) -> &'static str {
+        match self.page {
+            Page::Search => "search",
+            Page::Compare => "compare",
+            Page::Rename => "rename",
+            Page::Archive => "archive",
+            Page::Checksums => "checksums",
+            Page::Resume => "resume",
+            Page::Network => "network",
+            Page::Plugins => "plugins",
+        }
+    }
+    /// Select a saved connection profile by name (FTPOPEN) and prepare a browse action.
+    pub fn select_profile(&mut self, name: &str) -> bool {
+        let Some(index) = self.connections.iter().position(|c| c.name.eq_ignore_ascii_case(name)) else {
+            return false;
+        };
+        self.page = Page::Network;
+        self.load_profile(index);
+        self.remote_action = RemoteAction::Browse;
+        true
+    }
+    /// The browse job for the currently filled-in connection.
+    pub fn browse_work(&mut self, other: &std::path::Path) -> io::Result<Work> {
+        self.page = Page::Network;
+        self.remote_action = RemoteAction::Browse;
+        self.build(other, other, &[], None).map(|(work, _)| work)
+    }
+}
+
 pub fn show_sync_plan(ui: &mut egui::Ui, plan: &mut crate::sync::Plan) -> bool {
     use crate::sync::Change;
     ui.label(plan.mode.label());

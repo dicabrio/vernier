@@ -113,6 +113,7 @@ pub struct Settings {
     pub remember_queue: bool,
     pub queue: Vec<Transfer>,
     pub in_flight: Option<Transfer>,
+    pub config: crate::config::Config,
 }
 // ponytail: one settings writer per app session; no multi-instance queue merging.
 pub fn lock(path: &Path) -> io::Result<fs::File> {

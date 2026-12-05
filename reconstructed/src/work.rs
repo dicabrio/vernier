@@ -82,7 +82,6 @@ pub enum Work {
     RemoteRelayUpload(crate::remote_relay::Plan),
     RemoteTreePlan(tools::Remote),
     RemoteSelectionPlan(tools::Remote, Vec<crate::remote_browser::Entry>),
-    #[allow(dead_code)] // shortcut: main.rs entry point, unused until the main.rs rewrite wires it; drop then.
     /// Download list: (absolute remote directory ending in /, entry); `remote.local` is the new map.
     RemoteListPlan(tools::Remote, Vec<(String, crate::remote_browser::Entry)>),
     RemoteTree(crate::remote_tree::Plan),
@@ -91,6 +90,7 @@ pub enum Work {
     RemoteUpload(crate::remote_upload::Plan),
     Plugin(PathBuf, PathBuf, bool),
     TextCompare(PathBuf, PathBuf),
+    System(crate::jobs::SysJob),
     TextMerge {
         left: PathBuf,
         base: PathBuf,
@@ -101,6 +101,7 @@ pub enum Work {
 impl Work {
     pub fn summary(&self) -> String {
         match self {
+            Self::System(job) => job.summary(),
             Self::Transfer {
                 sources,
                 destination,
@@ -363,6 +364,10 @@ pub fn run(work: Work, protected: &[PathBuf], c: &Control) -> io::Result<Output>
     c.check()?;
     c.status(work.summary());
     let mut output = match work {
+        Work::System(job) => Output::text(match crate::jobs::run(job, protected, c)? {
+            crate::jobs::SysResult::Message(t) | crate::jobs::SysResult::Report(t) | crate::jobs::SysResult::Text(_, t) => t,
+            crate::jobs::SysResult::Paths(_, paths) => paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join("\n"),
+        }),
         Work::Transfer {
             sources,
             destination,

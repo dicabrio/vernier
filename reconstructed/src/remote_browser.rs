@@ -19,10 +19,8 @@ pub enum Event {
     DownloadSelection(Vec<Entry>, String),
     Upload(String),
     Preview(Entry),
-    #[allow(dead_code)] // shortcut: main.rs entry point, unused until the main.rs rewrite wires it; drop then.
     /// Download list: (absolute remote directory, entry) pairs into a NEW local map.
     DownloadList(Vec<(String, Entry)>, String),
-    #[allow(dead_code)] // shortcut: main.rs entry point, unused until the main.rs rewrite wires it; drop then.
     /// Resume (remote name, existing smaller local partial name) with `RemoteAction::Resume`.
     Resume(String, String),
 }
@@ -185,7 +183,6 @@ impl Browser {
             download_list: Vec::new(),
         })
     }
-    #[allow(dead_code)] // shortcut: main.rs entry point, unused until the main.rs rewrite wires it; drop then.
     /// Carry view settings and the download list over a reload of the same server.
     pub fn inherit(&mut self, previous: &Browser) {
         let (a, b) = (&self.remote, &previous.remote);
@@ -206,11 +203,9 @@ impl Browser {
         self.show_hidden = !self.show_hidden;
         self.selected.clear();
     }
-    #[allow(dead_code)] // shortcut: main.rs entry point, unused until the main.rs rewrite wires it; drop then.
     pub fn show_hidden(&self) -> bool {
         self.show_hidden
     }
-    #[allow(dead_code)] // shortcut: main.rs entry point, unused until the main.rs rewrite wires it; drop then.
     pub fn set_transfer_mode(&mut self, mode: tools::TransferMode) {
         self.remote.transfer.mode = mode;
     }
@@ -239,7 +234,6 @@ impl Browser {
         }
         added
     }
-    #[allow(dead_code)] // shortcut: main.rs entry point, unused until the main.rs rewrite wires it; drop then.
     pub fn download_list(&self) -> &[(String, Entry)] {
         &self.download_list
     }
