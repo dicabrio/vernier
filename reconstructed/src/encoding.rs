@@ -26,6 +26,24 @@ pub const ALL: &[Encoding] = &[
     Encoding::MacRoman,
 ];
 
+/// Single-byte code pages offered for ZIP names without the UTF-8 flag (UTF-16 cannot hold `/`).
+pub const ZIP_NAME_CHOICES: &[Encoding] = &[Encoding::Cp437, Encoding::Cp850, Encoding::Windows1252, Encoding::Latin1, Encoding::MacRoman];
+
+/// Index into [`ZIP_NAME_CHOICES`]; process-wide so listing and extraction always agree.
+static ZIP_NAMES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn set_zip_names(index: usize) {
+    ZIP_NAMES.store(index.min(ZIP_NAME_CHOICES.len() - 1), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// A ZIP member name: valid UTF-8 as is (flagged, ASCII or unflagged UTF-8), otherwise the chosen code page.
+pub fn zip_name(raw: &[u8]) -> String {
+    match std::str::from_utf8(raw) {
+        Ok(text) => text.to_owned(),
+        Err(_) => decode(raw, ZIP_NAME_CHOICES[ZIP_NAMES.load(std::sync::atomic::Ordering::Relaxed)]),
+    }
+}
+
 pub fn label(encoding: Encoding) -> &'static str {
     match encoding {
         Encoding::Utf8 => "UTF-8",

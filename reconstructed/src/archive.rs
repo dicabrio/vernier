@@ -95,15 +95,19 @@ pub(crate) fn open(path: &Path) -> io::Result<fs::File> {
     Ok(file)
 }
 pub(crate) fn name<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> io::Result<PathBuf> {
-    let path = entry
+    // The zip crate's own check stays the first gate; the shown name follows cm_SwitchArchiveEncoding.
+    entry
         .enclosed_name()
         .ok_or_else(|| error("Onveilig archiefpad"))?;
+    let text = crate::encoding::zip_name(entry.name_raw());
+    let path: PathBuf = text.split('/').filter(|p| !p.is_empty()).collect();
     if path.as_os_str().is_empty()
-        || entry.name().len() > 4096
+        || text.starts_with('/')
+        || text.len() > 4096
         || path.components().count() > 64
-        || entry.name().contains(['\\', ':'])
-        || entry.name().chars().any(char::is_control)
-        || entry.name().split('/').any(|p| p == ".." || p == ".")
+        || text.contains(['\\', ':'])
+        || text.chars().any(char::is_control)
+        || text.split('/').any(|p| p == ".." || p == ".")
         || entry.is_symlink()
         || ![0, 0o040000, 0o100000].contains(&(entry.unix_mode().unwrap_or(0) & 0o170000))
     {
@@ -720,6 +724,35 @@ pub(crate) fn materialize(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn zip_names_without_utf8_flag_follow_the_chosen_code_page() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let c = Control::default();
+        let source = temp.path().join("xA.txt");
+        fs::write(&source, "inhoud")?;
+        let path = temp.path().join("oem.zip");
+        tools::zip_create(std::slice::from_ref(&source), &path, &[], &c, None)?;
+        // Turn the ASCII name into the single OEM byte 0x82 (CP437 'é', Windows-1252 '‚') in both headers.
+        let mut bytes = fs::read(&path)?;
+        let positions: Vec<usize> = bytes.windows(6).enumerate().filter(|(_, w)| *w == b"xA.txt").map(|(i, _)| i + 1).collect();
+        assert_eq!(positions.len(), 2);
+        for i in positions {
+            bytes[i] = 0x82;
+        }
+        fs::write(&path, bytes)?;
+        let names = |browser: &Browser| browser.entries().iter().map(|e| e.path.display().to_string()).collect::<Vec<_>>();
+        crate::encoding::set_zip_names(0);
+        let browser = Browser::load(&path, &c)?;
+        assert_eq!(names(&browser), vec!["xé.txt"]);
+        let entry = browser.entries()[0].clone();
+        let tools::View::Text(text) = preview(&browser.source, &entry, &c)? else { panic!("tekst verwacht") };
+        assert!(text.contains("inhoud"), "uitpakken vindt het lid onder dezelfde naam");
+        crate::encoding::set_zip_names(2);
+        assert_eq!(names(&Browser::load(&path, &c)?), vec!["x\u{201a}.txt"]);
+        crate::encoding::set_zip_names(0);
+        Ok(())
+    }
+
     #[test]
     fn f5_multi_import_confirms_frozen_selection_and_directory() -> io::Result<()> {
         let temp = tempfile::tempdir()?;

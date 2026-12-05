@@ -103,7 +103,7 @@ pub fn zip_list(path: &Path, c: &Control) -> io::Result<String> {
     for index in 0..zip.len().min(10_000) {
         c.check()?;
         let file = zip.by_index_raw(index).map_err(|e| error(e.to_string()))?;
-        result.push_str(&format!("{:>12}  {}\n", file.size(), file.name()));
+        result.push_str(&format!("{:>12}  {}\n", file.size(), crate::encoding::zip_name(file.name_raw())));
         if result.len() > 1024 * 1024 {
             result.push_str("\nLijst afgekapt op 1 MiB\n");
             break;

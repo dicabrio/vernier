@@ -525,7 +525,7 @@ impl App {
             Win::Crc { .. } => "Controlesommen maken".into(),
             Win::Encode { .. } => "Coderen (MIME/UUE/XXE)".into(),
             Win::Share { .. } => "Delen".into(),
-            Win::Encoding => "Tekstcodering".into(),
+            Win::Encoding => "Codering (viewer en ZIP-namen)".into(),
         };
         let enter = context.input(|i| i.key_pressed(egui::Key::Enter));
         let active = self.active;
@@ -705,7 +705,19 @@ impl App {
                     self.tc.viewer_encoding = None;
                     self.reencode_preview();
                 }
-                ui.small("ZIP-namen zonder UTF-8-vlag worden volgens de ZIP-specificatie als CP437 gelezen.");
+                ui.separator();
+                ui.label("Codetabel voor ZIP-namen zonder UTF-8-markering (geldige UTF-8 blijft UTF-8):");
+                let mut changed = false;
+                for (i, e) in crate::encoding::ZIP_NAME_CHOICES.iter().enumerate() {
+                    changed |= ui.radio_value(&mut self.tc.config.zip_names, i, crate::encoding::label(*e)).clicked();
+                }
+                if changed {
+                    crate::encoding::set_zip_names(self.tc.config.zip_names);
+                    self.config_changed();
+                    if self.archive.is_some() || self.other_archive.is_some() {
+                        self.status = "Heropen het archief om de namen met de nieuwe codetabel te zien".into();
+                    }
+                }
             }
         });
         if open && !done {

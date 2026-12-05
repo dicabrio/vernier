@@ -180,6 +180,8 @@ pub struct Config {
     pub packer: String,
     pub ftp_ascii_ext: String,
     pub text_ext: String,
+    /// Index into `encoding::ZIP_NAME_CHOICES` for ZIP names without the UTF-8 flag.
+    pub zip_names: usize,
     // Collections
     pub buttons: Vec<Button>,
     pub buttons2: Vec<Button>,
@@ -297,6 +299,7 @@ impl Default for Config {
             packer: "zip".into(),
             ftp_ascii_ext: "txt htm html css js xml csv ini sh bat".into(),
             text_ext: "txt md rs toml json xml html css js py sh c h cpp ini log csv".into(),
+            zip_names: 0,
             buttons: default_buttons(),
             buttons2: default_buttons2(),
             hotkeys: vec![],

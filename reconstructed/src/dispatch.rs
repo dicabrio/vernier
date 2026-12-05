@@ -2080,6 +2080,7 @@ impl App {
         }
         context.set_visuals(visuals);
         context.set_zoom_factor(c.zoom);
+        crate::encoding::set_zip_names(c.zip_names);
         let colors: Vec<_> = c
             .colors
             .iter()
