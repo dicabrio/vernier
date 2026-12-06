@@ -1980,8 +1980,10 @@ impl Panel {
         } else if let Some(index) = switch {
             self.activate_tab(index);
         }
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.set_min_height(24.0);
             let editing = self.look.cur_dir || self.editing_path || self.focus_path;
             let icons = 6.0 * 26.0;
             if editing {
@@ -2011,7 +2013,7 @@ impl Panel {
                 // Keep only the last crumbs that fit; earlier ones collapse to "…".
                 let room = (ui.available_width() - icons).max(60.0);
                 let mut start = 0;
-                let width = |c: &std::path::Component| c.as_os_str().to_string_lossy().chars().count() as f32 * 7.0 + 18.0;
+                let width = |c: &std::path::Component| c.as_os_str().to_string_lossy().chars().count() as f32 * 7.5 + 26.0;
                 while start + 1 < parts.len() && parts[start..].iter().map(width).sum::<f32>() > room {
                     start += 1;
                 }
@@ -2026,7 +2028,7 @@ impl Panel {
                         other => other.as_os_str().to_string_lossy().into_owned(),
                     };
                     let v = ui.visuals();
-                    let text = egui::RichText::new(label).size(12.0).color(if last { v.text_color() } else { v.weak_text_color() });
+                    let text = egui::RichText::new(label).size(13.0).color(if last { v.text_color() } else { v.weak_text_color() });
                     let response = ui.add(egui::Button::new(text).frame(false)).on_hover_text(acc.display().to_string());
                     if n == 0 {
                         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Opstartschijf"));
@@ -2092,6 +2094,7 @@ impl Panel {
                 }
             });
         });
+        ui.add_space(4.0);
         let mut badges = Vec::new();
         if self.branch {
             badges.push("Vertakkingsweergave (Ctrl+B sluit)".to_string());
