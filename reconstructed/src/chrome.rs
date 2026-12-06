@@ -9,6 +9,7 @@ use crate::{
     panel::View,
     system,
 };
+use crate::form;
 use eframe::egui;
 use std::{path::PathBuf, sync::OnceLock};
 
@@ -152,7 +153,7 @@ pub fn apply_theme(context: &egui::Context, dark: bool, flat: bool) {
     v.extreme_bg_color = if dark { C::from_rgb(40, 40, 44) } else { C::from_rgb(242, 242, 244) };
     v.faint_bg_color = stripe;
     v.code_bg_color = control;
-    v.override_text_color = Some(text);
+    // No override_text_color: it would also repaint hint and weak text; widget fg strokes carry `text`.
     v.hyperlink_color = if dark { C::from_rgb(74, 163, 255) } else { C::from_rgb(0, 110, 230) };
     // Marked files: red text, as in Total Commander.
     v.error_fg_color = if dark { C::from_rgb(255, 107, 94) } else { C::from_rgb(215, 0, 21) };
@@ -217,34 +218,34 @@ fn not_applicable(name: &str) -> Option<&'static str> {
     commands::NOT_APPLICABLE.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, r)| *r)
 }
 
-const PAGES: &[(Page, &str)] = &[
-    (Page::Layout, "Indeling"),
-    (Page::Display, "Weergave"),
-    (Page::Icons, "Pictogrammen"),
-    (Page::Font, "Lettertype/zoom"),
-    (Page::Colors, "Kleuren"),
-    (Page::Tabs, "Tabs"),
-    (Page::Columns, "Kolomweergaven"),
-    (Page::ViewModes, "Weergavemodi"),
-    (Page::Language, "Taal"),
-    (Page::Operation, "Bediening"),
-    (Page::Viewer, "Viewer/editor"),
-    (Page::Copy, "Kopiëren/verwijderen"),
-    (Page::Refresh, "Vernieuwen"),
-    (Page::QuickSearch, "Snel zoeken"),
-    (Page::Ftp, "FTP"),
-    (Page::Plugins, "Plugins"),
-    (Page::Thumbnails, "Miniaturen"),
-    (Page::Log, "Logbestand"),
-    (Page::Ignore, "Negeerlijst"),
-    (Page::History, "Geschiedenis"),
-    (Page::Packer, "Inpakker"),
-    (Page::Confirmation, "Bevestigingen"),
-    (Page::SavePos, "Positie bewaren"),
-    (Page::Buttons, "Knoppenbalken"),
-    (Page::Hotkeys, "Sneltoetsen"),
-    (Page::UserMenu, "Startmenu"),
-    (Page::Associations, "Koppelingen"),
+const PAGES: &[(Page, &str, &str)] = &[
+    (Page::Layout, egui_phosphor::regular::LAYOUT, "Indeling"),
+    (Page::Display, egui_phosphor::regular::EYE, "Weergave"),
+    (Page::Icons, egui_phosphor::regular::IMAGE, "Pictogrammen"),
+    (Page::Font, egui_phosphor::regular::TEXT_AA, "Lettertype/zoom"),
+    (Page::Colors, egui_phosphor::regular::PALETTE, "Kleuren"),
+    (Page::Tabs, egui_phosphor::regular::TABS, "Tabs"),
+    (Page::Columns, egui_phosphor::regular::COLUMNS, "Kolomweergaven"),
+    (Page::ViewModes, egui_phosphor::regular::SQUARES_FOUR, "Weergavemodi"),
+    (Page::Language, egui_phosphor::regular::TRANSLATE, "Taal"),
+    (Page::Operation, egui_phosphor::regular::CURSOR_CLICK, "Bediening"),
+    (Page::Viewer, egui_phosphor::regular::NOTEPAD, "Viewer/editor"),
+    (Page::Copy, egui_phosphor::regular::COPY, "Kopiëren/verwijderen"),
+    (Page::Refresh, egui_phosphor::regular::ARROWS_CLOCKWISE, "Vernieuwen"),
+    (Page::QuickSearch, egui_phosphor::regular::MAGNIFYING_GLASS, "Snel zoeken"),
+    (Page::Ftp, egui_phosphor::regular::GLOBE, "FTP"),
+    (Page::Plugins, egui_phosphor::regular::PUZZLE_PIECE, "Plugins"),
+    (Page::Thumbnails, egui_phosphor::regular::IMAGES, "Miniaturen"),
+    (Page::Log, egui_phosphor::regular::NOTEPAD, "Logbestand"),
+    (Page::Ignore, egui_phosphor::regular::PROHIBIT, "Negeerlijst"),
+    (Page::History, egui_phosphor::regular::CLOCK_COUNTER_CLOCKWISE, "Geschiedenis"),
+    (Page::Packer, egui_phosphor::regular::ARCHIVE, "Inpakker"),
+    (Page::Confirmation, egui_phosphor::regular::CHECK_CIRCLE, "Bevestigingen"),
+    (Page::SavePos, egui_phosphor::regular::FRAME_CORNERS, "Positie bewaren"),
+    (Page::Buttons, egui_phosphor::regular::TOOLBOX, "Knoppenbalken"),
+    (Page::Hotkeys, egui_phosphor::regular::KEYBOARD, "Sneltoetsen"),
+    (Page::UserMenu, egui_phosphor::regular::PLAY, "Startmenu"),
+    (Page::Associations, egui_phosphor::regular::LINK, "Koppelingen"),
 ];
 
 /// Editable list rows with move up/down and delete; returns true when something changed.
@@ -255,13 +256,13 @@ fn edit_list<T: Default>(ui: &mut egui::Ui, id: &str, items: &mut Vec<T>, mut ro
             ui.push_id(i, |ui| {
                 ui.horizontal(|ui| {
                     row(ui, item);
-                    if ui.small_button("↑").clicked() {
+                    if icon_button(ui, egui_phosphor::regular::ARROW_UP, "Omhoog").clicked() {
                         action = Some((i, 0));
                     }
-                    if ui.small_button("↓").clicked() {
+                    if icon_button(ui, egui_phosphor::regular::ARROW_DOWN, "Omlaag").clicked() {
                         action = Some((i, 1));
                     }
-                    if ui.small_button("✖").clicked() {
+                    if icon_button(ui, egui_phosphor::regular::TRASH, "Verwijderen").clicked() {
                         action = Some((i, 2));
                     }
                 });
@@ -276,7 +277,7 @@ fn edit_list<T: Default>(ui: &mut egui::Ui, id: &str, items: &mut Vec<T>, mut ro
         }
         _ => {}
     }
-    if ui.button("➕ Toevoegen").clicked() {
+    if ui.button((egui::RichText::new(egui_phosphor::regular::PLUS), "Toevoegen")).clicked() {
         items.push(T::default());
     }
 }
@@ -1045,186 +1046,251 @@ impl App {
         let before = serde_json::to_string(&self.tc.config).unwrap_or_default();
         let mut open = true;
         let mut run: Option<String> = None;
-        egui::Window::new("Configuratie").open(&mut open).default_size([820.0, 560.0]).show(context, |ui| {
+        form::window(context, "Configuratie").id(egui::Id::new("settings")).open(&mut open).default_size([880.0, 600.0]).min_width(760.0).show(context, |ui| {
+            let v = ui.visuals().clone();
+            use egui::AtomExt;
+            let body = (ui.ctx().content_rect().height() * 0.62).max(260.0);
             ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(150.0);
-                    egui::ScrollArea::vertical().id_salt("pages").max_height(500.0).show(ui, |ui| {
-                        for (p, label) in PAGES {
-                            ui.selectable_value(&mut page, *p, *label);
+                // Sidebar: icon + label rows, the current page filled with the accent colour.
+                egui::Frame::new().fill(v.faint_bg_color).corner_radius(8).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+                    ui.set_width(180.0);
+                    egui::ScrollArea::vertical().id_salt("settings-pages").max_height(body + 40.0).show(ui, |ui| ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        for (p, icon, label) in PAGES {
+                            let on = page == *p;
+                            let color = if on { egui::Color32::WHITE } else { v.text_color() };
+                            let button = egui::Button::new((egui::RichText::new(*icon).color(if on { color } else { v.hyperlink_color }).atom_size(egui::vec2(18.0, 14.0)), egui::RichText::new(*label).color(color), egui::Atom::grow()))
+                                .fill(if on { v.selection.stroke.color } else { egui::Color32::TRANSPARENT })
+                                .stroke(egui::Stroke::NONE)
+                                .corner_radius(6)
+                                .min_size(egui::vec2(168.0, 26.0));
+                            if ui.add(button).clicked() {
+                                page = *p;
+                            }
                         }
-                    });
+                    }));
                 });
-                ui.separator();
+                ui.add_space(12.0);
                 ui.vertical(|ui| {
+                    let title = PAGES.iter().find(|(p, _, _)| *p == page).map_or("", |(_, _, l)| *l);
+                    ui.label(egui::RichText::new(title).size(18.0).strong());
+                    egui::ScrollArea::vertical().id_salt(("settings-body", page as u8)).max_height(body).auto_shrink([false, false]).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
                     let c = &mut self.tc.config;
                     match page {
                         Page::Layout => {
-                            ui.checkbox(&mut c.button_bar, "Knoppenbalk");
-                            ui.checkbox(&mut c.button_bar2, "Verticale knoppenbalk");
-                            ui.checkbox(&mut c.drive_buttons, "Volumeknoppen");
-                            ui.checkbox(&mut c.two_drive_bars, "Twee volumeknoppenbalken (per paneel)");
-                            ui.checkbox(&mut c.flat_buttons, "Platte knoppen");
-                            ui.checkbox(&mut c.drive_combo, "Volumekeuzelijst");
-                            ui.checkbox(&mut c.cur_dir, "Huidige map tonen");
-                            ui.checkbox(&mut c.breadcrumbs, "Broodkruimelpad");
-                            ui.checkbox(&mut c.hist_hot_buttons, "Geschiedenis-/favorietenknoppen");
-                            ui.checkbox(&mut c.tab_header, "Kolomkoppen");
-                            ui.checkbox(&mut c.status_bar, "Statusregel per paneel");
-                            ui.checkbox(&mut c.command_line, "Opdrachtregel");
-                            ui.checkbox(&mut c.key_buttons, "Functietoetsknoppen");
-                            ui.checkbox(&mut c.flat_interface, "Platte interface");
-                            ui.checkbox(&mut c.vertical, "Panelen boven elkaar");
-                            ui.add(egui::Slider::new(&mut c.split, 0.0..=1.0).text("Verdeling links/rechts"));
-                            ui.horizontal(|ui| {
-                                ui.label("Aparte mappenboom:");
-                                ui.radio_value(&mut c.separate_tree, 0, "uit");
-                                ui.radio_value(&mut c.separate_tree, 1, "één");
-                                ui.radio_value(&mut c.separate_tree, 2, "per paneel");
+                            form::section(ui, "Balken", |ui| {
+                                ui.checkbox(&mut c.button_bar, "Knoppenbalk");
+                                ui.checkbox(&mut c.button_bar2, "Verticale knoppenbalk");
+                                ui.checkbox(&mut c.drive_buttons, "Volumeknoppen");
+                                ui.checkbox(&mut c.two_drive_bars, "Twee volumeknoppenbalken (per paneel)");
+                                ui.checkbox(&mut c.flat_buttons, "Platte knoppen");
+                                ui.checkbox(&mut c.command_line, "Opdrachtregel");
+                                ui.checkbox(&mut c.key_buttons, "Functietoetsknoppen");
+                            });
+                            form::section(ui, "Paneel", |ui| {
+                                ui.checkbox(&mut c.drive_combo, "Volumekeuzelijst");
+                                ui.checkbox(&mut c.cur_dir, "Huidige map tonen");
+                                ui.checkbox(&mut c.breadcrumbs, "Broodkruimelpad");
+                                ui.checkbox(&mut c.hist_hot_buttons, "Geschiedenis-/favorietenknoppen");
+                                ui.checkbox(&mut c.tab_header, "Kolomkoppen");
+                                ui.checkbox(&mut c.status_bar, "Statusregel per paneel");
+                                ui.checkbox(&mut c.flat_interface, "Platte interface");
+                            });
+                            form::section(ui, "Verdeling", |ui| {
+                                ui.checkbox(&mut c.vertical, "Panelen boven elkaar");
+                                form::row(ui, "Links/rechts", |ui| ui.add(egui::Slider::new(&mut c.split, 0.0..=1.0)));
+                                form::row(ui, "Mappenboom", |ui| { form::segmented(ui, &mut c.separate_tree, &[(0, "Uit"), (1, "Eén"), (2, "Per paneel")]); });
                             });
                         }
                         Page::Display => {
-                            ui.checkbox(&mut c.dark, "Donkere modus");
-                            ui.checkbox(&mut c.tooltips, "Tooltips met bestandsinfo");
-                            ui.checkbox(&mut c.select_folders, "Selecteren met +/* ook voor mappen");
-                            if ui.button("Verborgen bestanden aan/uit").clicked() {
-                                run = Some("cm_SwitchHidSys".into());
-                            }
+                            form::section(ui, "Weergave", |ui| {
+                                ui.checkbox(&mut c.dark, "Donkere modus");
+                                ui.checkbox(&mut c.tooltips, "Tooltips met bestandsinfo");
+                                ui.checkbox(&mut c.select_folders, "Selecteren met +/* ook voor mappen");
+                                if ui.button("Verborgen bestanden aan/uit").clicked() {
+                                    run = Some("cm_SwitchHidSys".into());
+                                }
+                            });
                         }
                         Page::Icons => {
-                            ui.checkbox(&mut c.icons, "Pictogrammen");
-                            ui.checkbox(&mut c.overlay_icons, "Overlaypictogrammen (link/geschermd)");
+                            form::section(ui, "Pictogrammen", |ui| {
+                                ui.checkbox(&mut c.icons, "Pictogrammen");
+                                ui.checkbox(&mut c.overlay_icons, "Overlaypictogrammen (link/geschermd)");
+                            });
                         }
                         Page::Font => {
-                            ui.add(egui::Slider::new(&mut c.zoom, 0.5..=3.0).text("Zoom (lettergrootte)"));
+                            form::section(ui, "Lettergrootte", |ui| {
+                                form::row(ui, "Zoom", |ui| ui.add(egui::Slider::new(&mut c.zoom, 0.5..=3.0)));
+                            });
                         }
                         Page::Colors => {
-                            ui.checkbox(&mut c.colors_on, "Kleuren per bestandstype");
-                            edit_list(ui, "colors", &mut c.colors, |ui, r| {
-                                ui.add(egui::TextEdit::singleline(&mut r.mask).hint_text("*.rs *.toml").desired_width(240.0));
-                                egui::color_picker::color_edit_button_srgb(ui, &mut r.color);
+                            form::section(ui, "Kleuren per bestandstype", |ui| {
+                                ui.checkbox(&mut c.colors_on, "Kleuren per bestandstype gebruiken");
+                                edit_list(ui, "colors", &mut c.colors, |ui, r| {
+                                    ui.add(egui::TextEdit::singleline(&mut r.mask).hint_text("*.rs *.toml").desired_width(240.0));
+                                    egui::color_picker::color_edit_button_srgb(ui, &mut r.color);
+                                });
                             });
                         }
                         Page::Tabs => {
-                            ui.checkbox(&mut c.dir_tabs, "Maptabs tonen");
+                            form::section(ui, "Tabs", |ui| {
+                                ui.checkbox(&mut c.dir_tabs, "Maptabs tonen");
+                            });
                         }
                         Page::Columns => {
-                            edit_list(ui, "columns", &mut c.column_sets, |ui, s| {
-                                ui.add(egui::TextEdit::singleline(&mut s.name).hint_text("Naam").desired_width(110.0));
-                                for column in config::Column::ALL {
-                                    let mut on = s.columns.contains(&column);
-                                    if ui.checkbox(&mut on, column.label()).changed() {
-                                        if on {
-                                            s.columns.push(column);
-                                        } else {
-                                            s.columns.retain(|x| *x != column);
+                            form::section(ui, "Kolomsets", |ui| {
+                                edit_list(ui, "columns", &mut c.column_sets, |ui, s| {
+                                    ui.add(egui::TextEdit::singleline(&mut s.name).hint_text("Naam").desired_width(110.0));
+                                    for column in config::Column::ALL {
+                                        let mut on = s.columns.contains(&column);
+                                        if ui.checkbox(&mut on, column.label()).changed() {
+                                            if on {
+                                                s.columns.push(column);
+                                            } else {
+                                                s.columns.retain(|x| *x != column);
+                                            }
                                         }
                                     }
-                                }
+                                });
                             });
                         }
                         Page::ViewModes => {
-                            ui.checkbox(&mut c.auto_view_modes, "Automatisch wisselen op padmasker");
-                            let sets: Vec<String> = c.column_sets.iter().map(|s| s.name.clone()).collect();
-                            edit_list(ui, "viewmodes", &mut c.view_modes, |ui, m| {
-                                ui.add(egui::TextEdit::singleline(&mut m.name).hint_text("Naam").desired_width(100.0));
-                                egui::ComboBox::from_id_salt("vm-cols").selected_text(sets.get(m.columns).cloned().unwrap_or_else(|| "(ongewijzigd)".into())).show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut m.columns, usize::MAX, "(ongewijzigd)");
-                                    for (i, n) in sets.iter().enumerate() {
-                                        ui.selectable_value(&mut m.columns, i, n);
-                                    }
+                            form::section(ui, "Weergavemodi", |ui| {
+                                ui.checkbox(&mut c.auto_view_modes, "Automatisch wisselen op padmasker");
+                                let sets: Vec<String> = c.column_sets.iter().map(|s| s.name.clone()).collect();
+                                edit_list(ui, "viewmodes", &mut c.view_modes, |ui, m| {
+                                    ui.add(egui::TextEdit::singleline(&mut m.name).hint_text("Naam").desired_width(100.0));
+                                    egui::ComboBox::from_id_salt("vm-cols").selected_text(sets.get(m.columns).cloned().unwrap_or_else(|| "(ongewijzigd)".into())).show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut m.columns, usize::MAX, "(ongewijzigd)");
+                                        for (i, n) in sets.iter().enumerate() {
+                                            ui.selectable_value(&mut m.columns, i, n);
+                                        }
+                                    });
+                                    ui.checkbox(&mut m.colors, "kleuren");
+                                    ui.checkbox(&mut m.icons, "pictogrammen");
+                                    ui.add(egui::TextEdit::singleline(&mut m.auto_path).hint_text("padmasker, bv. */Foto*").desired_width(140.0));
                                 });
-                                ui.checkbox(&mut m.colors, "kleuren");
-                                ui.checkbox(&mut m.icons, "pictogrammen");
-                                ui.add(egui::TextEdit::singleline(&mut m.auto_path).hint_text("padmasker, bv. */Foto*").desired_width(140.0));
                             });
                         }
                         Page::Language => {
-                            ui.radio_value(&mut c.language_en, false, "Nederlands (menu's)");
-                            ui.radio_value(&mut c.language_en, true, "English (menus)");
-                            ui.small("Opdrachtomschrijvingen komen uit TOTALCMD.INC en zijn Engels.");
+                            form::section(ui, "Menutaal", |ui| {
+                                form::segmented(ui, &mut c.language_en, &[(false, "Nederlands"), (true, "English")]);
+                                form::note(ui, "Opdrachtomschrijvingen komen uit TOTALCMD.INC en zijn Engels.");
+                            });
                         }
                         Page::Operation => {
-                            ui.checkbox(&mut c.quick_search_letters, "Letters typen start snel zoeken (anders: naar opdrachtregel)");
-                            ui.checkbox(&mut c.sync_change_dir, "Synchroon van map wisselen");
-                            ui.checkbox(&mut c.select_folders, "Groepselectie ook voor mappen");
+                            form::section(ui, "Bediening", |ui| {
+                                ui.checkbox(&mut c.quick_search_letters, "Letters typen start snel zoeken (anders: naar opdrachtregel)");
+                                ui.checkbox(&mut c.sync_change_dir, "Synchroon van map wisselen");
+                                ui.checkbox(&mut c.select_folders, "Groepselectie ook voor mappen");
+                            });
                         }
                         Page::Viewer => {
-                            ui.checkbox(&mut c.use_ext_viewer, "Externe viewer voor F3");
-                            ui.text_edit_singleline(&mut c.ext_viewer);
-                            ui.checkbox(&mut c.use_ext_editor, "Externe editor voor F4");
-                            ui.text_edit_singleline(&mut c.ext_editor);
-                            ui.checkbox(&mut c.use_ext_diff, "Extern vergelijkprogramma");
-                            ui.text_edit_singleline(&mut c.ext_diff);
-                            ui.small("%P = pad, %N = naam, %D = map, %1/%2 = twee bestanden. Voorbeeld: open -a TextEdit %P");
-                            ui.label("Tekstextensies voor vergelijken:");
-                            ui.text_edit_singleline(&mut c.text_ext);
-                            if ui.button("Tekstcodering viewer…").clicked() {
-                                run = Some("cm_SwitchArchiveEncoding".into());
-                            }
-                        }
-                        Page::Copy => {
-                            ui.label("Verwijderen gaat altijd naar de prullenmand; kopiëren vraagt per conflict wat te doen.");
-                            ui.small("Verplaatsen tussen volumes: kopie + SHA-256-verificatie, daarna bron naar prullenmand.");
-                        }
-                        Page::Refresh => {
-                            ui.checkbox(&mut c.watch, "Mappen bewaken en automatisch vernieuwen");
-                        }
-                        Page::QuickSearch => {
-                            ui.checkbox(&mut c.quick_search_contains, "Ook midden in de naam zoeken");
-                            ui.checkbox(&mut c.quick_filter, "Snel zoeken filtert de lijst");
-                        }
-                        Page::Ftp => {
-                            ui.label("Extensies voor ASCII-modus (auto):");
-                            ui.text_edit_singleline(&mut c.ftp_ascii_ext);
-                            if ui.button("Verbindingen beheren…").clicked() {
-                                run = Some("cm_FtpConnect".into());
-                            }
-                        }
-                        Page::Plugins => {
-                            ui.label("Vernier-plugins zijn losse programma's (zie Gereedschappen → Plugins). Windows-WCX/WFX/WLX/WDX-DLL's kunnen op macOS niet laden.");
-                            if ui.button("Pluginbeheer openen").clicked() {
-                                run = Some("\u{4}plugins".into());
-                            }
-                        }
-                        Page::Thumbnails => {
-                            ui.add(egui::Slider::new(&mut c.thumb_size, 24.0..=256.0).text("Miniatuurgrootte"));
-                        }
-                        Page::Log => {
-                            ui.checkbox(&mut c.log, "Opdrachten loggen");
-                            let mut text = c.log_file.display().to_string();
-                            if ui.text_edit_singleline(&mut text).changed() {
-                                c.log_file = PathBuf::from(text);
-                            }
-                        }
-                        Page::Ignore => {
-                            ui.checkbox(&mut c.ignore_on, "Negeerlijst gebruiken");
-                            let mut text = c.ignore.join("\n");
-                            ui.small("Eén masker per regel (bv. .DS_Store, *.tmp, node_modules\\)");
-                            if ui.add(egui::TextEdit::multiline(&mut text).desired_rows(8)).changed() {
-                                c.ignore = text.lines().map(str::to_string).collect();
-                            }
-                        }
-                        Page::History => {
-                            ui.add(egui::Slider::new(&mut c.history_limit, 5..=200).text("Mapgeschiedenis"));
-                            if ui.button("Opdrachtgeschiedenis wissen").clicked() {
-                                c.cmd_history.clear();
-                            }
-                        }
-                        Page::Packer => {
-                            ui.horizontal(|ui| {
-                                ui.label("Standaardformaat:");
-                                for f in ["zip", "tar", "tgz", "7z"] {
-                                    ui.radio_value(&mut c.packer, f.to_string(), f);
+                            form::section(ui, "Externe programma's", |ui| {
+                                ui.checkbox(&mut c.use_ext_viewer, "Externe viewer voor F3");
+                                form::text_row(ui, "Viewer", &mut c.ext_viewer, "open -a Preview %P");
+                                ui.checkbox(&mut c.use_ext_editor, "Externe editor voor F4");
+                                form::text_row(ui, "Editor", &mut c.ext_editor, "open -a TextEdit %P");
+                                ui.checkbox(&mut c.use_ext_diff, "Extern vergelijkprogramma");
+                                form::text_row(ui, "Vergelijken", &mut c.ext_diff, "opendiff %1 %2");
+                                form::note(ui, "%P = pad, %N = naam, %D = map, %1/%2 = twee bestanden. Voorbeeld: open -a TextEdit %P");
+                            });
+                            form::section(ui, "Tekst", |ui| {
+                                form::text_row(ui, "Tekstextensies", &mut c.text_ext, "voor vergelijken");
+                                if ui.button("Tekstcodering viewer…").clicked() {
+                                    run = Some("cm_SwitchArchiveEncoding".into());
                                 }
                             });
                         }
+                        Page::Copy => {
+                            form::section(ui, "Kopiëren en verwijderen", |ui| {
+                                ui.label("Verwijderen gaat altijd naar de prullenmand; kopiëren vraagt per conflict wat te doen.");
+                                form::note(ui, "Verplaatsen tussen volumes: kopie + SHA-256-verificatie, daarna bron naar prullenmand.");
+                            });
+                        }
+                        Page::Refresh => {
+                            form::section(ui, "Vernieuwen", |ui| {
+                                ui.checkbox(&mut c.watch, "Mappen bewaken en automatisch vernieuwen");
+                            });
+                        }
+                        Page::QuickSearch => {
+                            form::section(ui, "Snel zoeken", |ui| {
+                                ui.checkbox(&mut c.quick_search_contains, "Ook midden in de naam zoeken");
+                                ui.checkbox(&mut c.quick_filter, "Snel zoeken filtert de lijst");
+                            });
+                        }
+                        Page::Ftp => {
+                            form::section(ui, "FTP", |ui| {
+                                form::text_row(ui, "ASCII-extensies", &mut c.ftp_ascii_ext, "voor ASCII-modus (auto)");
+                                if ui.button("Verbindingen beheren…").clicked() {
+                                    run = Some("cm_FtpConnect".into());
+                                }
+                            });
+                        }
+                        Page::Plugins => {
+                            form::section(ui, "Plugins", |ui| {
+                                form::note(ui, "Vernier-plugins zijn losse programma's (zie Gereedschappen → Plugins). Windows-WCX/WFX/WLX/WDX-DLL's kunnen op macOS niet laden.");
+                                if ui.button("Pluginbeheer openen").clicked() {
+                                    run = Some("\u{4}plugins".into());
+                                }
+                            });
+                        }
+                        Page::Thumbnails => {
+                            form::section(ui, "Miniaturen", |ui| {
+                                form::row(ui, "Grootte", |ui| ui.add(egui::Slider::new(&mut c.thumb_size, 24.0..=256.0)));
+                            });
+                        }
+                        Page::Log => {
+                            form::section(ui, "Logbestand", |ui| {
+                                ui.checkbox(&mut c.log, "Opdrachten loggen");
+                                let mut text = c.log_file.display().to_string();
+                                if form::text_row(ui, "Bestand", &mut text, "pad naar logbestand").changed() {
+                                    c.log_file = PathBuf::from(text);
+                                }
+                            });
+                        }
+                        Page::Ignore => {
+                            form::section(ui, "Negeerlijst", |ui| {
+                                ui.checkbox(&mut c.ignore_on, "Negeerlijst gebruiken");
+                                let mut text = c.ignore.join("\n");
+                                form::note(ui, "Eén masker per regel (bv. .DS_Store, *.tmp, node_modules\\)");
+                                if ui.add(egui::TextEdit::multiline(&mut text).desired_rows(8).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace)).changed() {
+                                    c.ignore = text.lines().map(str::to_string).collect();
+                                }
+                            });
+                        }
+                        Page::History => {
+                            form::section(ui, "Geschiedenis", |ui| {
+                                form::row(ui, "Mapgeschiedenis", |ui| ui.add(egui::Slider::new(&mut c.history_limit, 5..=200)));
+                                if ui.button("Opdrachtgeschiedenis wissen").clicked() {
+                                    c.cmd_history.clear();
+                                }
+                            });
+                        }
+                        Page::Packer => {
+                            form::section(ui, "Inpakker", |ui| {
+                                form::row(ui, "Standaardformaat", |ui| {
+                                    egui::Frame::new().fill(ui.visuals().extreme_bg_color).corner_radius(8).inner_margin(egui::Margin::same(3)).show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            for f in ["zip", "tar", "tgz", "7z"] {
+                                                ui.selectable_value(&mut c.packer, f.to_string(), f);
+                                            }
+                                        });
+                                    });
+                                });
+                            });
+                        }
                         Page::Confirmation => {
-                            ui.checkbox(&mut c.confirm_exit, "Bevestigen bij afsluiten");
-                            ui.small("Bestandswijzigingen worden altijd bevestigd; dat is niet uit te zetten.");
+                            form::section(ui, "Bevestigingen", |ui| {
+                                ui.checkbox(&mut c.confirm_exit, "Bevestigen bij afsluiten");
+                                form::note(ui, "Bestandswijzigingen worden altijd bevestigd; dat is niet uit te zetten.");
+                            });
                         }
                         Page::SavePos => {
-                            ui.checkbox(&mut c.save_window, "Vensterpositie bewaren");
+                            form::section(ui, "Positie bewaren", |ui| {
+                                ui.checkbox(&mut c.save_window, "Vensterpositie bewaren");
+                            });
                         }
                         Page::Buttons => {
                             ui.horizontal(|ui| {
@@ -1236,36 +1302,49 @@ impl App {
                                     ui.ctx().copy_text(config::write_bar(&c.buttons));
                                 }
                             });
-                            ui.label("Knoppenbalk (lege opdracht = scheidingslijn):");
-                            edit_list(ui, "bar1", &mut c.buttons, button_row);
-                            ui.label("Verticale knoppenbalk:");
-                            edit_list(ui, "bar2", &mut c.buttons2, button_row);
+                            form::section(ui, "Knoppenbalk", |ui| {
+                                form::note(ui, "Lege opdracht = scheidingslijn.");
+                                edit_list(ui, "bar1", &mut c.buttons, button_row);
+                            });
+                            form::section(ui, "Verticale knoppenbalk", |ui| {
+                                edit_list(ui, "bar2", &mut c.buttons2, button_row);
+                            });
                         }
                         Page::Hotkeys => {
-                            ui.small("Toetsnotatie: Ctrl+Shift+F5, Cmd+K, Alt+F1 … Eigen toetsen gaan voor de standaardtoetsen.");
-                            edit_list(ui, "hotkeys", &mut c.hotkeys, |ui, h| {
-                                ui.add(egui::TextEdit::singleline(&mut h.key).hint_text("Ctrl+K").desired_width(110.0));
-                                ui.add(egui::TextEdit::singleline(&mut h.command).hint_text("cm_…").desired_width(260.0));
-                                if !h.key.is_empty() && commands::parse_key(&h.key).is_none() {
-                                    ui.colored_label(egui::Color32::RED, "?");
-                                }
+                            form::section(ui, "Eigen sneltoetsen", |ui| {
+                                form::note(ui, "Toetsnotatie: Ctrl+Shift+F5, Cmd+K, Alt+F1 … Eigen toetsen gaan voor de standaardtoetsen.");
+                                edit_list(ui, "hotkeys", &mut c.hotkeys, |ui, h| {
+                                    ui.add(egui::TextEdit::singleline(&mut h.key).hint_text("Ctrl+K").desired_width(110.0));
+                                    ui.add(egui::TextEdit::singleline(&mut h.command).hint_text("cm_…").desired_width(260.0));
+                                    if !h.key.is_empty() && commands::parse_key(&h.key).is_none() {
+                                        ui.label(egui::RichText::new(egui_phosphor::regular::WARNING_CIRCLE).color(ui.visuals().error_fg_color)).on_hover_text("Onbekende toetsnotatie");
+                                    }
+                                });
                             });
                         }
-                        Page::UserMenu => edit_list(ui, "usermenu", &mut c.user_menu, button_row),
+                        Page::UserMenu => {
+                            form::section(ui, "Startmenu", |ui| edit_list(ui, "usermenu", &mut c.user_menu, button_row));
+                        }
                         Page::Associations => {
-                            ui.small("Masker → opdrachten (met %P). Leeg = standaard-app/interne viewer/editor.");
-                            edit_list(ui, "assoc", &mut c.associations, |ui, a| {
-                                ui.add(egui::TextEdit::singleline(&mut a.mask).hint_text("*.md").desired_width(90.0));
-                                ui.add(egui::TextEdit::singleline(&mut a.open).hint_text("Openen").desired_width(150.0));
-                                ui.add(egui::TextEdit::singleline(&mut a.view).hint_text("Bekijken (F3)").desired_width(150.0));
-                                ui.add(egui::TextEdit::singleline(&mut a.edit).hint_text("Bewerken (F4)").desired_width(150.0));
+                            form::section(ui, "Koppelingen", |ui| {
+                                form::note(ui, "Masker → opdrachten (met %P). Leeg = standaard-app/interne viewer/editor.");
+                                edit_list(ui, "assoc", &mut c.associations, |ui, a| {
+                                    ui.add(egui::TextEdit::singleline(&mut a.mask).hint_text("*.md").desired_width(90.0));
+                                    ui.add(egui::TextEdit::singleline(&mut a.open).hint_text("Openen").desired_width(150.0));
+                                    ui.add(egui::TextEdit::singleline(&mut a.view).hint_text("Bekijken (F3)").desired_width(150.0));
+                                    ui.add(egui::TextEdit::singleline(&mut a.edit).hint_text("Bewerken (F4)").desired_width(150.0));
+                                });
                             });
                         }
                     }
-                    ui.separator();
-                    if ui.button("Opslaan").clicked() {
-                        run = Some("cm_ConfigSaveSettings".into());
-                    }
+                    });
+                    ui.add_space(10.0);
+                    form::actions(ui, |ui| {
+                        if form::primary(ui, "Opslaan", true, false).on_hover_text("Instellingen naar schijf schrijven").clicked() {
+                            run = Some("cm_ConfigSaveSettings".into());
+                        }
+                        form::note(ui, "Wijzigingen gelden direct.");
+                    });
                 });
             });
         });
