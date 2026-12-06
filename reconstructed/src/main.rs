@@ -2001,7 +2001,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1200.0, 750.0])
-            .with_min_inner_size([850.0, 500.0]),
+            .with_min_inner_size([850.0, 500.0])
+            .with_icon(app_icon()),
         ..Default::default()
     };
     eframe::run_native(
@@ -2033,6 +2034,12 @@ fn main() -> eframe::Result {
             Ok(Box::new(app))
         }),
     )
+}
+
+/// Window/Dock icon; eframe would otherwise replace the bundle icon with its own default.
+fn app_icon() -> egui::IconData {
+    let image = image::load_from_memory(include_bytes!("../assets/icon-256.png")).expect("embedded icon").to_rgba8();
+    egui::IconData { width: image.width(), height: image.height(), rgba: image.into_raw() }
 }
 
 #[cfg(test)]

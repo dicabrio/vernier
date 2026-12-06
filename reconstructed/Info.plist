@@ -6,6 +6,7 @@
     <key>CFBundleDisplayName</key><string>Vernier</string>
     <key>CFBundleIdentifier</key><string>local.vernier.app</string>
     <key>CFBundleExecutable</key><string>Vernier</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.43.0</string>
     <key>CFBundleVersion</key><string>43</string>
