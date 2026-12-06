@@ -4,6 +4,7 @@ use crate::{
     tools::{Protocol, Remote, RemoteAction},
     work::Work,
 };
+use crate::form;
 use eframe::egui;
 use std::{io, path::PathBuf};
 
@@ -435,6 +436,26 @@ impl Toolbox {
             }
         })
     }
+    /// What the main button does on the current page.
+    fn action_label(&self) -> &'static str {
+        match self.page {
+            Page::Search => "Zoeken",
+            Page::Compare => if self.archive_mode == 0 { "Vergelijken" } else if self.archive_mode == 1 { "Diff tonen" } else { "Samenvoegen" },
+            Page::Rename => "Plan maken",
+            Page::Archive => ["Bekijken", "Inpakken", "Uitpakken"][self.archive_mode.min(2) as usize],
+            Page::Checksums => ["Berekenen", "Lijst maken", "Controleren"][self.checksum_mode.min(2) as usize],
+            Page::Resume => if self.resume_forget { "Opruimen" } else { "Kopiëren" },
+            Page::Network => match self.remote_action {
+                RemoteAction::List => "Lijst ophalen",
+                RemoteAction::Browse => "Verbinden",
+                RemoteAction::Download => "Downloaden",
+                RemoteAction::Upload => "Uploaden",
+                RemoteAction::Resume => "Hervatten",
+                _ => "Uitvoeren",
+            },
+            Page::Plugins => "Uitvoeren",
+        }
+    }
     pub fn show(
         &mut self,
         context: &egui::Context,
@@ -446,120 +467,202 @@ impl Toolbox {
     ) -> Option<(Work, bool)> {
         let mut open = self.open;
         let mut execute = false;
-        egui::Window::new("Gereedschappen").open(&mut open).default_width(720.0).show(context, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (page, label) in [(Page::Search,"Zoeken"),(Page::Compare,"Vergelijken/sync"),(Page::Rename,"Batch-hernoemen"),(Page::Archive,"Archieven"),(Page::Checksums,"SHA-256"),(Page::Resume,"Hervatten"),(Page::Network,"Netwerk"),(Page::Plugins,"Plugins")] {
-                    if ui.selectable_value(&mut self.page, page, label).changed() { self.archive_mode = 0; }
-                }
-            });
-            ui.label(format!("Bron: {}\nAndere paneel: {}\nSelectie: {} items", directory.display(), other.display(), sources.len()));
-            ui.separator();
-            match self.page {
+        let action = self.action_label();
+        form::window(context, "Gereedschappen").id(egui::Id::new("toolbox")).open(&mut open).default_width(720.0).min_width(680.0).show(context, |ui| {
+            let mut page = self.page;
+            if form::segmented(ui, &mut page, &[(Page::Search, "Zoeken"), (Page::Compare, "Vergelijken"), (Page::Rename, "Hernoemen"), (Page::Archive, "Archieven"), (Page::Checksums, "SHA-256"), (Page::Resume, "Hervatten"), (Page::Network, "Netwerk"), (Page::Plugins, "Plugins")]) {
+                self.page = page;
+                self.archive_mode = 0;
+            }
+            ui.add_space(6.0);
+            form::note(ui, &format!("{}   →   {}   ·   {} geselecteerd", form::short_path(directory), form::short_path(other), sources.len()));
+            let body = (ui.ctx().content_rect().height() * 0.62).max(220.0);
+            egui::ScrollArea::vertical().id_salt("toolbox-body").max_height(body).auto_shrink([false, false]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                match self.page {
                 Page::Resume => {
-                    ui.label("Eén lokale bron naar het andere lokale paneel kopiëren / hervatten.");
-                    ui.horizontal(|ui| {ui.radio_value(&mut self.resume_tree,false,"Bestand");ui.radio_value(&mut self.resume_tree,true,"Volledige map");});
-                    ui.label("Doelnaam (leeg = bronnaam; gebruik bij hervatten dezelfde naam):"); ui.text_edit_singleline(&mut self.resume_name);
-                    ui.checkbox(&mut self.resume_forget, "Alleen opgeslagen voortgang naar prullenmand");
-                    ui.small("Maximaal 4 GiB. Bronidentiteit/SHA-256 en opgeslagen prefix worden gecontroleerd. Alleen resterende bytes worden geschreven; volledige prefix wordt herlezen. Map: maximaal 10.000 knopen, volledige broninventaris, doelmap pas na eindcontrole zichtbaar. Geen automatisch starten, overschrijven of netwerk. Geen metadata-backup; bestanden 0600/mappen 0700.");
-                    ui.colored_label(egui::Color32::YELLOW, "Private plaintext-voortgang blijft op schijf na annulering/fouten. Na succes blijven status/bestandsreceipts staan. Gebruik bij hervatten/opruimen hetzelfde type en dezelfde doelnaam. Opruimen raakt niet de bron of de uiteindelijke bestemming.");
+                    form::section(ui, "Kopiëren met hervatten", |ui| {
+                        form::note(ui, "Eén lokale bron naar het andere lokale paneel kopiëren of een afgebroken kopie hervatten.");
+                        form::row(ui, "Bron", |ui| { ui.radio_value(&mut self.resume_tree, false, "Bestand"); ui.radio_value(&mut self.resume_tree, true, "Volledige map"); });
+                        form::text_row(ui, "Doelnaam", &mut self.resume_name, "leeg = bronnaam; bij hervatten dezelfde naam");
+                        form::row(ui, "", |ui| ui.checkbox(&mut self.resume_forget, "Alleen opgeslagen voortgang naar prullenmand"));
+                    });
+                    form::note(ui, "Maximaal 4 GiB. Bronidentiteit/SHA-256 en opgeslagen prefix worden gecontroleerd. Alleen resterende bytes worden geschreven; volledige prefix wordt herlezen. Map: maximaal 10.000 knopen, volledige broninventaris, doelmap pas na eindcontrole zichtbaar. Geen automatisch starten, overschrijven of netwerk. Geen metadata-backup; bestanden 0600/mappen 0700.");
+                    form::callout(ui, "Private plaintext-voortgang blijft op schijf na annulering/fouten. Na succes blijven status/bestandsreceipts staan. Gebruik bij hervatten/opruimen hetzelfde type en dezelfde doelnaam. Opruimen raakt niet de bron of de uiteindelijke bestemming.");
                 }
                 Page::Search => {
-                    ui.label("Naam / patroon (leeg = alles):"); ui.text_edit_singleline(&mut self.name);
-                    ui.horizontal(|ui| { ui.radio_value(&mut self.pattern, crate::search::Pattern::Literal, "Letterlijk deel"); ui.radio_value(&mut self.pattern, crate::search::Pattern::Wildcard, "* / ? (volledige naam)"); ui.radio_value(&mut self.pattern, crate::search::Pattern::Regex, "Regex"); });
-                    ui.small("Naamdeel/wildcards zijn hoofdletterongevoelig. Regex standaard hoofdlettergevoelig; (?i) negeert hoofdletters, ^ en $ begrenzen de naam.");
-                    ui.label("Inhoud (optioneel):"); ui.text_edit_singleline(&mut self.content);
-                    ui.checkbox(&mut self.search_archives, "Ook in archieven zoeken (ZIP/TAR/7z/RAR/ISO/…; namen en inhoud, leden ≤16 MiB)");
-                    ui.checkbox(&mut self.content_regex, "Inhoud is regex (max. 16 MiB per bestand; grotere bestanden worden als niet onderzocht gerapporteerd)");
-                    ui.label("Minimum / maximum bestandsgrootte in bytes (leeg = geen grens):"); ui.horizontal(|ui| { ui.text_edit_singleline(&mut self.min_size); ui.text_edit_singleline(&mut self.max_size); });
-                    ui.label("Gewijzigd vanaf / tot en met YYYY-MM-DD (UTC; leeg = geen grens):"); ui.horizontal(|ui| { ui.text_edit_singleline(&mut self.after); ui.text_edit_singleline(&mut self.before); });
-                    ui.small("Recursief, maximaal 100.000 onderzochte items / 10.000 resultaten; symlinks niet gevolgd.");
+                    form::section(ui, "Naam", |ui| {
+                        form::text_row(ui, "Patroon", &mut self.name, "leeg = alles");
+                        form::row(ui, "Soort", |ui| { form::segmented(ui, &mut self.pattern, &[(crate::search::Pattern::Literal, "Deel van naam"), (crate::search::Pattern::Wildcard, "* en ?"), (crate::search::Pattern::Regex, "Regex")]); });
+                        form::note(ui, "Naamdeel/wildcards zijn hoofdletterongevoelig; * en ? gelden voor de volledige naam. Regex standaard hoofdlettergevoelig; (?i) negeert hoofdletters, ^ en $ begrenzen de naam.");
+                    });
+                    form::section(ui, "Inhoud", |ui| {
+                        form::text_row(ui, "Bevat tekst", &mut self.content, "optioneel");
+                        form::row(ui, "", |ui| ui.checkbox(&mut self.content_regex, "Inhoud is regex"));
+                        form::row(ui, "", |ui| ui.checkbox(&mut self.search_archives, "Ook in archieven zoeken (ZIP/TAR/7z/RAR/ISO/…)"));
+                        form::note(ui, "Maximaal 16 MiB per bestand; grotere bestanden worden als niet onderzocht gerapporteerd. In archieven: namen en inhoud van leden ≤16 MiB.");
+                    });
+                    form::section(ui, "Grootte en datum", |ui| {
+                        form::row(ui, "Grootte (bytes)", |ui| {
+                            let half = (ui.available_width() - 30.0) / 2.0;
+                            ui.add_sized([half, 22.0], form::field(ui, &mut self.min_size, "minimum"));
+                            ui.label("–");
+                            ui.add_sized([half, 22.0], form::field(ui, &mut self.max_size, "maximum"));
+                        });
+                        form::row(ui, "Gewijzigd (UTC)", |ui| {
+                            let half = (ui.available_width() - 30.0) / 2.0;
+                            ui.add_sized([half, 22.0], form::field(ui, &mut self.after, "vanaf JJJJ-MM-DD"));
+                            ui.label("–");
+                            ui.add_sized([half, 22.0], form::field(ui, &mut self.before, "t/m JJJJ-MM-DD"));
+                        });
+                    });
+                    form::note(ui, "Recursief, maximaal 100.000 onderzochte items / 10.000 resultaten; symlinks niet gevolgd. Lege velden = geen grens.");
                 }
                 Page::Compare => {
-                    ui.radio_value(&mut self.archive_mode, 0, "Mappen vergelijken op SHA-256; daarna geselecteerde verschillen synchroniseren");
-                    ui.radio_value(&mut self.archive_mode, 1, "Tekstbestanden vergelijken (uitgelijnde unified diff)");
-                    ui.radio_value(&mut self.archive_mode, 2, "Driewegmerge naar een nieuw editorconcept");
-                    if self.archive_mode != 0 { ui.label(format!("Andere tekstbestand: {}", other_file.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "niet geselecteerd".into()))); ui.small("UTF-8, maximaal 1 MiB per bestand. Vergelijkt momentopnames; invoerbestanden worden niet gewijzigd."); }
-                    if self.archive_mode == 2 { ui.label("Absoluut pad van gemeenschappelijke basisversie:"); ui.text_edit_singleline(&mut self.merge_base); ui.label("Voorgestelde nieuwe uitvoernaam in actieve map:"); ui.text_edit_singleline(&mut self.merge_name); }
-                    if self.archive_mode == 0 { for mode in [crate::sync::Mode::Update, crate::sync::Mode::Mirror, crate::sync::Mode::Both] { ui.radio_value(&mut self.sync_mode, mode, mode.label()); } }
-                    ui.label("Eerst een selecteerbaar plan, daarna bevestigen. Spiegelen kan hele extra doelmappen naar de prullenmand verplaatsen. Geen permanente verwijdering of globale rollback.");
+                    form::section(ui, "Wat vergelijken", |ui| {
+                        ui.radio_value(&mut self.archive_mode, 0, "Mappen vergelijken op SHA-256, daarna verschillen synchroniseren");
+                        ui.radio_value(&mut self.archive_mode, 1, "Tekstbestanden vergelijken (uitgelijnde unified diff)");
+                        ui.radio_value(&mut self.archive_mode, 2, "Driewegmerge naar een nieuw editorconcept");
+                    });
+                    if self.archive_mode == 0 {
+                        form::section(ui, "Synchroniseren", |ui| {
+                            for mode in [crate::sync::Mode::Update, crate::sync::Mode::Mirror, crate::sync::Mode::Both] { ui.radio_value(&mut self.sync_mode, mode, mode.label()); }
+                        });
+                    } else {
+                        form::section(ui, "Bestanden", |ui| {
+                            form::row(ui, "Ander bestand", |ui| ui.label(other_file.as_ref().map(|p| form::short_path(p)).unwrap_or_else(|| "niet geselecteerd".into())));
+                            if self.archive_mode == 2 {
+                                form::text_row(ui, "Basisversie", &mut self.merge_base, "absoluut pad van de gemeenschappelijke versie");
+                                form::text_row(ui, "Uitvoernaam", &mut self.merge_name, "nieuwe naam in de actieve map");
+                            }
+                            form::note(ui, "UTF-8, maximaal 1 MiB per bestand. Vergelijkt momentopnames; invoerbestanden worden niet gewijzigd.");
+                        });
+                    }
+                    form::note(ui, "Eerst een selecteerbaar plan, daarna bevestigen. Geen permanente verwijdering of globale rollback.");
+                    if self.archive_mode == 0 && self.sync_mode == crate::sync::Mode::Mirror {
+                        form::callout(ui, "Spiegelen kan hele extra doelmappen naar de prullenmand verplaatsen.");
+                    } else if self.archive_mode == 0 {
+                        form::note(ui, "Spiegelen kan hele extra doelmappen naar de prullenmand verplaatsen.");
+                    }
                 }
                 Page::Rename => {
-                    ui.checkbox(&mut self.rename_regex, "Regex vervangen ($1 / ${naam} voor capturegroepen, $$ voor een letterlijk dollarteken)");
-                    ui.label("Zoek in naam:"); ui.text_edit_singleline(&mut self.find);
-                    ui.label("Vervang door:"); ui.text_edit_singleline(&mut self.replace);
-                    ui.label("Voorvoegsel:"); ui.text_edit_singleline(&mut self.prefix);
-                    ui.checkbox(&mut self.number, "Voeg nummer toe (001_, 002_, …)");
-                    ui.small("Eerst een volledig hernoemplan; bestaande namen worden geweigerd. Geen automatische rollback.");
+                    form::section(ui, "Hernoemen", |ui| {
+                        form::text_row(ui, "Zoek in naam", &mut self.find, "");
+                        form::text_row(ui, "Vervang door", &mut self.replace, "");
+                        form::row(ui, "", |ui| ui.checkbox(&mut self.rename_regex, "Regex ($1 / ${naam} voor groepen, $$ voor een dollarteken)"));
+                        form::text_row(ui, "Voorvoegsel", &mut self.prefix, "optioneel");
+                        form::row(ui, "", |ui| ui.checkbox(&mut self.number, "Nummer toevoegen (001_, 002_, …)"));
+                    });
+                    form::note(ui, "Eerst een volledig hernoemplan; bestaande namen worden geweigerd. Geen automatische rollback.");
                 }
                 Page::Archive => {
-                    ui.radio_value(&mut self.archive_mode, 0, "Geselecteerd ZIP/TAR/7z/RAR/ISO/CAB/LHA/XAR/CPIO/gz/bz2/xz-archief bekijken");
-                    ui.radio_value(&mut self.archive_mode, 1, "Selectie in een nieuw ZIP/TAR/7z-archief in het andere paneel");
-                    ui.radio_value(&mut self.archive_mode, 2, "ZIP/TAR/7z/RAR/ISO/CAB/LHA/XAR/CPIO/gz/bz2/xz uitpakken in een nieuwe map in het andere paneel");
-                    if self.archive_mode != 0 { ui.label("Nieuwe archiefnaam (.zip/.tar/.tar.gz/.tgz/.7z) / nieuwe mapnaam:"); ui.text_edit_singleline(&mut self.output); }
+                    form::section(ui, "Actie", |ui| {
+                        ui.radio_value(&mut self.archive_mode, 0, "Geselecteerd archief bekijken");
+                        ui.radio_value(&mut self.archive_mode, 1, "Selectie inpakken in een nieuw archief in het andere paneel");
+                        ui.radio_value(&mut self.archive_mode, 2, "Uitpakken in een nieuwe map in het andere paneel");
+                        form::note(ui, "Lezen en uitpakken: ZIP, TAR, 7z, RAR, ISO, CAB, LHA, XAR, CPIO, gz, bz2, xz. Aanmaken: ZIP, TAR (.tar/.tar.gz/.tgz), 7z; het formaat volgt de extensie.");
+                    });
                     if self.archive_mode != 0 {
-                        ui.checkbox(&mut self.zip_password_enabled, "ZIP-wachtwoord gebruiken");
-                        if self.zip_password_enabled {
-                            ui.label("Wachtwoord (nieuwe ZIP: minimaal 12 tekens):");
-                            let mut field = egui::TextEdit::singleline(&mut *self.zip_password).password(true).char_limit(1024).show(ui);
-                            // ponytail: no retained undo history for secrets; GUI/OS memory is not a secure enclave.
-                            field.state.clear_undoer();
-                            field.state.store(ui.ctx(), field.response.id);
-                            ui.small("Nieuwe ZIP: WinZip AES-256. Namen blijven zichtbaar. Gebruik een lange unieke wachtwoordzin; legacy ZIP-KDF. Niet bewaard. Finder ondersteunt AES-ZIP mogelijk niet.");
-                        }
+                        form::section(ui, if self.archive_mode == 1 { "Nieuw archief" } else { "Uitpakken" }, |ui| {
+                            form::text_row(ui, if self.archive_mode == 1 { "Archiefnaam" } else { "Mapnaam" }, &mut self.output, if self.archive_mode == 1 { "naam.zip / .tar / .tgz / .7z" } else { "nieuwe map" });
+                            form::row(ui, "", |ui| ui.checkbox(&mut self.zip_password_enabled, "ZIP-wachtwoord gebruiken"));
+                            if self.zip_password_enabled {
+                                form::row(ui, "Wachtwoord", |ui| {
+                                    let mut field = egui::TextEdit::singleline(&mut *self.zip_password).password(true).char_limit(1024).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 4)).hint_text(egui::RichText::new("nieuwe ZIP: minimaal 12 tekens").color(ui.visuals().weak_text_color())).show(ui);
+                                    // ponytail: no retained undo history for secrets; GUI/OS memory is not a secure enclave.
+                                    field.state.clear_undoer();
+                                    field.state.store(ui.ctx(), field.response.id);
+                                });
+                                form::note(ui, "Nieuwe ZIP: WinZip AES-256. Namen blijven zichtbaar. Gebruik een lange unieke wachtwoordzin; legacy ZIP-KDF. Niet bewaard. Finder ondersteunt AES-ZIP mogelijk niet.");
+                            }
+                        });
                     }
-                    ui.small("Geen overschrijven of links/speciale bestanden. Maximaal 4 GiB totaal / 512 MiB per item. TAR/TGZ: aanmaken, lijst en uitpakken. Aanmaakformaat volgt de bestandsnaamextensie. Geen herstel van macOS-metadata/ACLs; sparse/globale TAR-extensies geweigerd.");
+                    form::note(ui, "Geen overschrijven of links/speciale bestanden. Maximaal 4 GiB totaal / 512 MiB per item. Geen herstel van macOS-metadata/ACLs; sparse/globale TAR-extensies geweigerd.");
                 }
                 Page::Checksums => {
-                    ui.radio_value(&mut self.checksum_mode, 0, "Hashes berekenen / één verwachte hash controleren");
-                    ui.radio_value(&mut self.checksum_mode, 1, "Checksumlijst maken van selectie (mappen recursief)");
-                    ui.radio_value(&mut self.checksum_mode, 2, "Geselecteerde checksumlijst controleren");
-                    if self.checksum_mode == 0 { ui.label("Verwachte SHA-256 (optioneel; één bestand):"); ui.text_edit_singleline(&mut self.expected); }
-                    if self.checksum_mode == 1 { ui.label("Nieuwe lijstnaam in de actieve map (niet overschrijven):"); ui.text_edit_singleline(&mut self.checksum_name); }
-                    ui.small("sha256sum-formaat, relatieve UTF-8-paden vanaf de lijstmap. Geen GNU-escapes, symlinks of speciale bestanden. Maximaal 4 MiB / 100.000 vermeldingen. Niet-vermelde bestanden worden niet gecontroleerd.");
+                    form::section(ui, "Actie", |ui| {
+                        ui.radio_value(&mut self.checksum_mode, 0, "Hashes berekenen / één verwachte hash controleren");
+                        ui.radio_value(&mut self.checksum_mode, 1, "Checksumlijst maken van selectie (mappen recursief)");
+                        ui.radio_value(&mut self.checksum_mode, 2, "Geselecteerde checksumlijst controleren");
+                        if self.checksum_mode == 0 { form::text_row(ui, "Verwachte hash", &mut self.expected, "optioneel; SHA-256 van één bestand"); }
+                        if self.checksum_mode == 1 { form::text_row(ui, "Lijstnaam", &mut self.checksum_name, "nieuwe naam in de actieve map"); }
+                    });
+                    form::note(ui, "sha256sum-formaat, relatieve UTF-8-paden vanaf de lijstmap. Geen GNU-escapes, symlinks of speciale bestanden. Maximaal 4 MiB / 100.000 vermeldingen. Niet-vermelde bestanden worden niet gecontroleerd. Bestaande lijsten worden niet overschreven.");
                 }
                 Page::Network => {
-                    ui.label("Verbindingsprofielen (zonder wachtwoorden; bewaren via Instellingen bewaren of normaal afsluiten):");
-                    let mut chosen = None; let mut remove = None;
-                    egui::ScrollArea::vertical().id_salt("connections").max_height(100.0).show(ui, |ui| {
-                        for (index, profile) in self.connections.iter().enumerate() {
-                            ui.push_id(&profile.name, |ui| { ui.horizontal(|ui| {
-                                if ui.button(&profile.name).clicked() { chosen = Some(index); }
-                                if ui.button("Profiel verwijderen").clicked() { remove = Some(index); }
-                            }); });
-                        }
+                    let mut chosen = None;
+                    let mut remove = None;
+                    form::section(ui, "Profielen", |ui| {
+                        if self.connections.is_empty() { form::note(ui, "Nog geen opgeslagen profielen."); }
+                        egui::ScrollArea::vertical().id_salt("connections").max_height(110.0).show(ui, |ui| {
+                            for (index, profile) in self.connections.iter().enumerate() {
+                                ui.push_id(&profile.name, |ui| { ui.horizontal(|ui| {
+                                    if ui.add(egui::Button::new((egui::RichText::new(egui_phosphor::regular::PLUGS_CONNECTED), profile.name.as_str())).frame(false)).on_hover_text("Profiel laden").clicked() { chosen = Some(index); }
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if crate::chrome::icon_button(ui, egui_phosphor::regular::TRASH, "Profiel verwijderen").clicked() { remove = Some(index); }
+                                    });
+                                }); });
+                            }
+                        });
+                        form::row(ui, "Opslaan als", |ui| {
+                            ui.add_sized([(ui.available_width() - 120.0).max(80.0), 22.0], form::field(ui, &mut self.profile_name, "naam voor deze verbinding"));
+                            if ui.button("Profiel toevoegen").clicked() { self.error = self.save_profile().err().map(|e| e.to_string()).unwrap_or_default(); }
+                        });
+                        form::note(ui, "Zonder wachtwoorden; bewaard via Instellingen bewaren of bij normaal afsluiten.");
                     });
                     if let Some(index) = chosen { self.load_profile(index); }
                     if let Some(index) = remove { self.connections.remove(index); }
-                    ui.horizontal(|ui| { ui.label("Nieuwe profielnaam:"); ui.text_edit_singleline(&mut self.profile_name); if ui.button("Profiel toevoegen").clicked() { self.error = self.save_profile().err().map(|e| e.to_string()).unwrap_or_default(); } });
-                    ui.horizontal(|ui| { ui.selectable_value(&mut self.protocol, Protocol::Sftp, "SFTP"); ui.selectable_value(&mut self.protocol, Protocol::Ftps, "FTPS"); ui.selectable_value(&mut self.protocol, Protocol::Ftp, "FTP (onversleuteld)"); });
-                    ui.label("Server (SFTP: user@host of SSH-configalias; FTP(S): host):"); ui.text_edit_singleline(&mut self.server);
-                    ui.label("Poort (leeg: protocolstandaard / SSH-configuratie):"); ui.text_edit_singleline(&mut self.port);
-                    if self.protocol != Protocol::Sftp { ui.checkbox(&mut self.use_netrc, "Gebruik mijn ~/.netrc voor authenticatie (anders anoniem)"); }
-                    if self.protocol == Protocol::Ftps { ui.label("Eigen vertrouwde CA-bundel (absoluut PEM-pad, max. 1 MiB; leeg = systeemvertrouwen):"); ui.text_edit_singleline(&mut self.ca_file); ui.small("Certificaat- en hostnaamcontrole blijven aan. Alleen een CA kiezen die je zelf vertrouwt."); }
-                    ui.label("Absoluut extern pad (voor lijst: map eindigend op /):"); ui.text_edit_singleline(&mut self.remote);
-                    ui.horizontal(|ui| { ui.selectable_value(&mut self.remote_action, RemoteAction::List, "Lijst"); ui.selectable_value(&mut self.remote_action, RemoteAction::Browse, "Bladeren"); ui.selectable_value(&mut self.remote_action, RemoteAction::Download, "Download"); ui.selectable_value(&mut self.remote_action, RemoteAction::Upload, "Upload"); ui.selectable_value(&mut self.remote_action, RemoteAction::Resume, "Hervatten"); });
-                    if self.remote_action == RemoteAction::Download { ui.label("Nieuwe lokale bestandsnaam in het andere paneel:"); ui.text_edit_singleline(&mut self.local_name); }
-                    if self.remote_action == RemoteAction::Resume { ui.label("Bestaand, kleiner gedeeltelijk bestand in het andere paneel (wordt aangevuld; groter/gelijk wordt geweigerd):"); ui.text_edit_singleline(&mut self.local_name); }
-                    ui.label("SFTP gebruikt bestaande SSH-sleutels/agent en known_hosts; onbekende hosts worden geweigerd. FTP(S) gebruikt alleen na aanvinken ~/.netrc; anders anoniem. Vernier bewaart geen wachtwoorden.");
-                    ui.colored_label(egui::Color32::YELLOW, "Upload: lokale momentopname → serverstaging → hernoemen. Kan bestaand doel/rechten vervangen; server bepaalt rechten van staging. Bij fouten mogelijk achtergebleven staging of onzekere publicatie. FTP is onversleuteld; externe opdracht maximaal 120 seconden.");
+                    form::section(ui, "Verbinding", |ui| {
+                        form::row(ui, "Protocol", |ui| { form::segmented(ui, &mut self.protocol, &[(Protocol::Sftp, "SFTP"), (Protocol::Ftps, "FTPS"), (Protocol::Ftp, "FTP (onversleuteld)")]); });
+                        form::text_row(ui, "Server", &mut self.server, if self.protocol == Protocol::Sftp { "gebruiker@host of SSH-configalias" } else { "host" });
+                        form::text_row(ui, "Poort", &mut self.port, if self.protocol == Protocol::Sftp { "leeg = 22 / SSH-configuratie" } else { "leeg = protocolstandaard" });
+                        if self.protocol != Protocol::Sftp { form::row(ui, "Inloggen", |ui| ui.checkbox(&mut self.use_netrc, "Mijn ~/.netrc gebruiken (anders anoniem)")); }
+                        if self.protocol == Protocol::Ftps {
+                            form::text_row(ui, "Eigen CA-bundel", &mut self.ca_file, "absoluut PEM-pad, max. 1 MiB; leeg = systeemvertrouwen");
+                            form::note(ui, "Certificaat- en hostnaamcontrole blijven aan. Alleen een CA kiezen die je zelf vertrouwt.");
+                        }
+                        form::note(ui, "SFTP gebruikt bestaande SSH-sleutels/agent en known_hosts; onbekende hosts worden geweigerd. FTP(S) gebruikt alleen na aanvinken ~/.netrc; anders anoniem. Vernier bewaart geen wachtwoorden.");
+                    });
+                    form::section(ui, "Actie", |ui| {
+                        form::row(ui, "Wat", |ui| { form::segmented(ui, &mut self.remote_action, &[(RemoteAction::List, "Lijst"), (RemoteAction::Browse, "Bladeren"), (RemoteAction::Download, "Download"), (RemoteAction::Upload, "Upload"), (RemoteAction::Resume, "Hervatten")]); });
+                        form::text_row(ui, "Extern pad", &mut self.remote, "absoluut; voor lijst een map eindigend op /");
+                        if self.remote_action == RemoteAction::Download { form::text_row(ui, "Lokale naam", &mut self.local_name, "nieuwe bestandsnaam in het andere paneel"); }
+                        if self.remote_action == RemoteAction::Resume {
+                            form::text_row(ui, "Deelbestand", &mut self.local_name, "bestaand gedeeltelijk bestand in het andere paneel");
+                            form::note(ui, "Het kleinere gedeeltelijke bestand wordt aangevuld; een groter of even groot bestand wordt geweigerd.");
+                        }
+                        form::note(ui, "Externe opdracht maximaal 120 seconden.");
+                    });
+                    if self.remote_action == RemoteAction::Upload { form::callout(ui, "Upload: lokale momentopname → serverstaging → hernoemen. Kan bestaand doel/rechten vervangen; server bepaalt rechten van staging. Bij fouten mogelijk achtergebleven staging of onzekere publicatie."); }
+                    if self.protocol == Protocol::Ftp { form::callout(ui, "FTP is onversleuteld: bestandsnamen, inhoud en .netrc-gegevens gaan leesbaar over het netwerk."); }
                 }
                 Page::Plugins => {
-                    ui.label("Native executable/script (absoluut pad):"); ui.text_edit_singleline(&mut self.executable);
-                    if ui.button("Native metadata-voorbeeldplugin").clicked() { self.executable = crate::tools::example_plugin().to_string_lossy().into_owned(); self.trusted = false; self.restricted = true; }
-                    ui.horizontal(|ui| {
-                        if ui.button("Registreren").clicked() { let path = PathBuf::from(&self.executable); if path.is_absolute() && path.is_file() && !plugins.contains(&path) { plugins.push(path); } }
-                        if ui.button("Registratie verwijderen").clicked() { plugins.retain(|p| p != &PathBuf::from(&self.executable)); }
+                    form::section(ui, "Plugin", |ui| {
+                        form::text_row(ui, "Programma", &mut self.executable, "absoluut pad naar executable of script");
+                        form::row(ui, "", |ui| {
+                            if ui.button("Registreren").clicked() { let path = PathBuf::from(&self.executable); if path.is_absolute() && path.is_file() && !plugins.contains(&path) { plugins.push(path); } }
+                            if ui.button("Registratie verwijderen").clicked() { plugins.retain(|p| p != &PathBuf::from(&self.executable)); }
+                            if ui.button("Voorbeeldplugin").on_hover_text("Native metadata-voorbeeldplugin").clicked() { self.executable = crate::tools::example_plugin().to_string_lossy().into_owned(); self.trusted = false; self.restricted = true; }
+                        });
                     });
-                    for path in plugins.iter() { if ui.selectable_label(self.executable == path.to_string_lossy(), path.display().to_string()).clicked() { self.executable = path.to_string_lossy().into_owned(); self.trusted = false; } }
-                    ui.label("API v1: het geselecteerde absolute pad is argv[1]; tekstresultaat via stdout. Geen Windows Total Commander-plugincompatibiliteit.");
-                    ui.colored_label(egui::Color32::YELLOW, "Alleen vertrouwde plugins, ook met beperking. Systeemruntime en algemene bestandsmetadata blijven leesbaar. Cache-schrijvers/extra runtimes kunnen worden geweigerd.");
-                    ui.checkbox(&mut self.restricted, "macOS-sandbox: alleen lezen, geen netwerk (geen onbeperkte fallback)");
-                    if !self.restricted { ui.colored_label(egui::Color32::YELLOW, "Onbeperkte gebruikersrechten: plugin kan bestanden wijzigen en netwerk gebruiken."); }
-                    ui.checkbox(&mut self.trusted, "Ik vertrouw deze executable en geef toestemming om die uit te voeren");
+                    if !plugins.is_empty() {
+                        form::section(ui, "Geregistreerd", |ui| {
+                            for path in plugins.iter() { if ui.selectable_label(self.executable == path.to_string_lossy(), path.display().to_string()).clicked() { self.executable = path.to_string_lossy().into_owned(); self.trusted = false; } }
+                        });
+                    }
+                    form::section(ui, "Rechten", |ui| {
+                        ui.checkbox(&mut self.restricted, "macOS-sandbox: alleen lezen, geen netwerk (geen onbeperkte fallback)");
+                        ui.checkbox(&mut self.trusted, "Ik vertrouw deze executable en geef toestemming om die uit te voeren");
+                    });
+                    if !self.restricted { form::callout(ui, "Onbeperkte gebruikersrechten: plugin kan bestanden wijzigen en netwerk gebruiken."); }
+                    form::callout(ui, "Alleen vertrouwde plugins, ook met beperking. Systeemruntime en algemene bestandsmetadata blijven leesbaar. Cache-schrijvers/extra runtimes kunnen worden geweigerd.");
+                    form::note(ui, "API v1: het geselecteerde absolute pad is argv[1]; tekstresultaat via stdout. Geen Windows Total Commander-plugincompatibiliteit.");
                 }
-            }
-            if !self.error.is_empty() { ui.colored_label(egui::Color32::LIGHT_RED, &self.error); }
-            if ui.button("Uitvoeren / plan maken").clicked() { execute = true; }
+                }
+            });
+            if !self.error.is_empty() { ui.add_space(6.0); form::error(ui, &self.error); }
+            ui.add_space(10.0);
+            form::actions(ui, |ui| { execute = form::primary(ui, action, true, false).clicked(); });
         });
         self.open = open;
         if !open

@@ -17,6 +17,7 @@ mod dispatch;
 mod editor;
 mod encoding;
 mod files;
+mod form;
 mod jobs;
 #[cfg(test)]
 mod ftp_test;
@@ -1907,12 +1908,7 @@ impl App {
         use egui_phosphor::regular as ph;
         let mut confirm = false;
         let mut dismiss = false;
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-        let short = |path: &std::path::Path| match path.strip_prefix(&home) {
-            Ok(rest) if !home.as_os_str().is_empty() && rest.as_os_str().is_empty() => "~".to_string(),
-            Ok(rest) if !home.as_os_str().is_empty() => PathBuf::from("~").join(rest).display().to_string(),
-            _ => path.display().to_string(),
-        };
+        let short = form::short_path;
         if let Some(dialog) = &mut self.dialog {
             let (icon, title) = match dialog {
                 Dialog::Transfer { moving: true, .. } => (ph::ARROW_RIGHT, "Verplaatsen"),
@@ -2010,11 +2006,9 @@ impl App {
                         }
                     };
                     ui.add_space(12.0);
-                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 28.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let fill = if danger { v.error_fg_color } else { v.selection.stroke.color };
-                        let button = egui::Button::new(egui::RichText::new(primary).color(egui::Color32::WHITE)).fill(fill).min_size(egui::vec2(100.0, 28.0));
-                        confirm = ui.add_enabled(ready, button).clicked() || (submit && ready);
-                        dismiss = ui.add(egui::Button::new("Annuleren").min_size(egui::vec2(100.0, 28.0))).clicked();
+                    form::actions(ui, |ui| {
+                        confirm = form::primary(ui, primary, ready, danger).clicked() || (submit && ready);
+                        dismiss = form::secondary(ui, "Annuleren").clicked();
                     });
                     dismiss |= ui.input(|i| i.key_pressed(egui::Key::Escape));
                 });
