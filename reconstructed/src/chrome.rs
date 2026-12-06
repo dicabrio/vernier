@@ -87,14 +87,15 @@ pub fn apply_theme(context: &egui::Context, dark: bool, flat: bool) {
     use egui::{Color32 as C, CornerRadius, Stroke};
     let mut v = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     let (ground, card, stripe, control, hover, line, text) = if dark {
-        (C::from_rgb(20, 20, 22), C::from_rgb(28, 28, 30), C::from_rgb(33, 33, 36), C::from_rgb(44, 44, 48), C::from_rgb(56, 56, 62), C::from_rgb(48, 48, 52), C::from_rgb(232, 232, 236))
+        (C::from_rgb(20, 20, 22), C::from_rgb(28, 28, 30), C::from_rgb(33, 33, 36), C::from_rgb(52, 52, 56), C::from_rgb(66, 66, 72), C::from_rgb(48, 48, 52), C::from_rgb(232, 232, 236))
     } else {
         (C::from_rgb(236, 236, 238), C::from_rgb(255, 255, 255), C::from_rgb(245, 245, 247), C::from_rgb(228, 228, 232), C::from_rgb(214, 214, 220), C::from_rgb(218, 218, 222), C::from_rgb(28, 28, 30))
     };
     let accent = if dark { C::from_rgb(10, 132, 255) } else { C::from_rgb(0, 122, 255) };
     v.panel_fill = ground;
     v.window_fill = card;
-    v.extreme_bg_color = ground;
+    // Text fields: a step lighter than the card in dark mode, a step darker in light mode.
+    v.extreme_bg_color = if dark { C::from_rgb(40, 40, 44) } else { C::from_rgb(242, 242, 244) };
     v.faint_bg_color = stripe;
     v.code_bg_color = control;
     v.override_text_color = Some(text);
@@ -126,6 +127,7 @@ pub fn apply_theme(context: &egui::Context, dark: bool, flat: bool) {
         v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, line);
     }
     context.set_visuals(v);
+    context.send_viewport_cmd(egui::ViewportCommand::SetTheme(if dark { egui::SystemTheme::Dark } else { egui::SystemTheme::Light }));
     context.all_styles_mut(|s| {
         use egui::{FontFamily::Proportional as P, FontId, TextStyle as T};
         s.text_styles.insert(T::Body, FontId::new(13.0, P));
@@ -302,53 +304,56 @@ impl App {
                         }
                     });
                     ui.separator();
-                    ui.menu_button("Favorieten", |ui| {
-                        if ui.button("Huidige map toevoegen").clicked() {
-                            let path = self.panels[self.active].directory.clone();
-                            if !self.favorites.contains(&path) {
-                                self.favorites.push(path);
+                    let browsing = self.browsing();
+                    ui.add_enabled_ui(browsing, |ui| {
+                        ui.menu_button("Favorieten", |ui| {
+                            if ui.button("Huidige map toevoegen").clicked() {
+                                let path = self.panels[self.active].directory.clone();
+                                if !self.favorites.contains(&path) {
+                                    self.favorites.push(path);
+                                }
                             }
-                        }
-                        let mut go = None;
-                        let mut remove = None;
-                        for (index, path) in self.favorites.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                if ui.button(path.display().to_string()).clicked() {
-                                    go = Some(path.clone());
-                                }
-                                if ui.small_button("×").on_hover_text("Verwijderen").clicked() {
-                                    remove = Some(index);
-                                }
-                            });
-                        }
-                        if let Some(path) = go {
-                            self.panels[self.active].navigate(path);
-                            ui.close();
-                        }
-                        if let Some(index) = remove {
-                            self.favorites.remove(index);
-                        }
-                    });
-                    ui.menu_button("Herstelkopieën", |ui| {
-                        ui.label("Optionele editorherstelkopieën; kunnen ouder zijn dan je laatste wijzigingen. Openen maakt een nieuw concept, zonder oorspronkelijke bestanden te overschrijven.");
-                        if ui.button("Herstelmap openen").clicked() {
-                            if let Some(path) = crate::recovery::directory() {
+                            let mut go = None;
+                            let mut remove = None;
+                            for (index, path) in self.favorites.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    if ui.button(path.display().to_string()).clicked() {
+                                        go = Some(path.clone());
+                                    }
+                                    if ui.small_button("×").on_hover_text("Verwijderen").clicked() {
+                                        remove = Some(index);
+                                    }
+                                });
+                            }
+                            if let Some(path) = go {
                                 self.panels[self.active].navigate(path);
+                                ui.close();
                             }
-                            ui.close();
-                        }
-                        let sources = self.panels[self.active].selected_paths();
-                        if ui.add_enabled(self.idle() && self.queue.is_empty() && self.panels[self.active].ready() && sources.len() == 1, egui::Button::new("Geselecteerd herstelbestand als concept openen")).clicked() {
-                            self.start(crate::Job::Restore(sources[0].clone()), context.clone());
+                            if let Some(index) = remove {
+                                self.favorites.remove(index);
+                            }
+                        });
+                        ui.menu_button("Herstelkopieën", |ui| {
+                            ui.label("Optionele editorherstelkopieën; kunnen ouder zijn dan je laatste wijzigingen. Openen maakt een nieuw concept, zonder oorspronkelijke bestanden te overschrijven.");
+                            if ui.button("Herstelmap openen").clicked() {
+                                if let Some(path) = crate::recovery::directory() {
+                                    self.panels[self.active].navigate(path);
+                                }
+                                ui.close();
+                            }
+                            let sources = self.panels[self.active].selected_paths();
+                            if ui.add_enabled(self.idle() && self.queue.is_empty() && self.panels[self.active].ready() && sources.len() == 1, egui::Button::new("Geselecteerd herstelbestand als concept openen")).clicked() {
+                                self.start(crate::Job::Restore(sources[0].clone()), context.clone());
+                                ui.close();
+                            }
+                        });
+                        if ui.button("Instellingen bewaren").clicked() {
+                            self.persist();
                             ui.close();
                         }
                     });
-                    if ui.button("Instellingen bewaren").clicked() {
-                        self.persist();
-                        ui.close();
-                    }
                 });
-                menu.0.on_hover_text("Menu");
+                menu.0.on_hover_text("Menu").widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Menu"));
                 ui.add_space(6.0);
                 let c = &self.tc.config;
                 if c.button_bar {

@@ -1,4 +1,4 @@
-# Vernier 0.42 — macOS-bestandsbeheerder in Rust
+# Vernier 0.43 — macOS-bestandsbeheerder in Rust
 
 Vernier is een zelfstandige tweepaneels-bestandsbeheerder voor Apple Silicon, geïnspireerd op Total Commander. De kernfuncties zijn onafhankelijk geïmplementeerd; dit is **geen volledige Total Commander-port** en de volledige uitbreidingslijst is nog niet afgewerkt. Exacte mogelijkheden, testdekking en beperkingen staan in [FEATURES.md](FEATURES.md).
 
@@ -49,11 +49,11 @@ Op een Mac-toetsenbord kunnen F-toetsen **Fn** vereisen. Ctrl is de fysieke Cont
 
 **Selectie:** gemarkeerde zichtbare items hebben voorrang. Zonder markeringen geldt het huidige item. Gefilterde/verborgen items worden niet stilzwijgend meegenomen. Een mapactie verwerkt de geselecteerde map recursief.
 
-**Filter en sortering:** letterlijk naamdeel, hoofdletterongevoelig; sorteer op naam/extensie/grootte, oplopend of aflopend, mappen eerst. 'Verborgen' betreft puntbestanden, niet alle Finder-flags.
+**Filter en sortering:** snelfilter met Ctrl+S (letterlijk naamdeel, hoofdletterongevoelig). Sorteren door op een kolomkop te klikken (nogmaals = omgekeerd), mappen eerst; ongesorteerd via Ctrl+F7. Verborgen bestanden tonen met ⌘⇧. of via het menu; dit betreft puntbestanden, niet alle Finder-flags.
 
 **Mapladen:** inventarisatie loopt op de achtergrond. Je kunt naar een andere map navigeren terwijl een scan wacht; oude resultaten en selecties worden niet gebruikt. Bestandsacties blijven geblokkeerd totdat de benodigde panelen succesvol geladen zijn. Maximaal twee scans per paneel: als beide OS-aanroepen blokkeren, wacht verdere navigatie op een vrij slot. Toegang tot beschermde mappen moet je zelf in macOS toestaan; Vernier omzeilt dat niet.
 
-**Tabs:** gebruik `+ Tab`, klik op de tabnaam of sluit de huidige tab met `× Tab`. Maximaal 32 per paneel. Favorieten zijn beschikbaar via het menu bovenaan.
+**Tabs:** gebruik `+` naast de tabs, klik op de tabnaam of sluit een tab met ⌘W, middelklik of rechtsklik → Tab sluiten. Maximaal 32 per paneel. Favorieten staan onder ☰ → Favorieten en achter de ster in elk paneel. Het pad bewerk je via het potloodicoon (of cm_EditPath).
 
 ## Kopiëren, verplaatsen en prullenmand
 
@@ -145,13 +145,13 @@ Kies **Gereedschappen → Hervatten → Volledige map**, selecteer één lokale 
 
 ## Wachtrij en taakgeschiedenis
 
-Tijdens gewone lokale kopieer-/verplaatsopdrachten kun je door de panelen bladeren en nieuwe lokale F5/F6-opdrachten bevestigen. Maximaal 32 opdrachten wachten op één uitvoerende worker. Een fout of annulering pauzeert de volgende taken; hervatten, pauzeren en nog niet gestarte taken verwijderen kan via **Taken / geschiedenis**.
+Tijdens gewone lokale kopieer-/verplaatsopdrachten kun je door de panelen bladeren en nieuwe lokale F5/F6-opdrachten bevestigen. Maximaal 32 opdrachten wachten op één uitvoerende worker. Een fout of annulering pauzeert de volgende taken; hervatten, pauzeren en nog niet gestarte taken verwijderen kan via **Taken** (lijsticoon rechtsboven).
 
 De bevestigde paden en conflictkeuze worden later uitgevoerd op de dan aanwezige bestanden: dit is geen snapshot van het moment van inplannen. De geschiedenis bewaart de laatste 50 taken van deze sessie met maximaal 100 recente deelstappen per taak; lange meldingen worden afgekapt. Een staging-deelstap is nog geen definitieve publicatie. Geen volledige auditlog of rollback. Lopende taken blokkeren afsluiten; een afsluitverzoek pauzeert volgende taken.
 
 ### Blijvende lokale wachtrij (opt-in)
 
-Schakel in **Taken / geschiedenis → Wachtrij op schijf bewaren** in wanneer geen taak loopt. Alleen lokale kopieer-/verplaatstaken worden opgeslagen, met bronpaden, doel en conflictkeuze, in het bestaande private `settings.json`. Geen bestandsinhoud, netwerk-/ZIP-wachtwoorden of taakgeschiedenis. Zonder deze optie blijft de wachtrij sessiegebonden en blokkeert een niet-lege wachtrij afsluiten.
+Schakel in **Taken → Wachtrij op schijf bewaren** in wanneer geen taak loopt. Alleen lokale kopieer-/verplaatstaken worden opgeslagen, met bronpaden, doel en conflictkeuze, in het bestaande private `settings.json`. Geen bestandsinhoud, netwerk-/ZIP-wachtwoorden of taakgeschiedenis. Zonder deze optie blijft de wachtrij sessiegebonden en blokkeert een niet-lege wachtrij afsluiten.
 
 - Bij inplannen, verwijderen en taakovergangen wordt atomisch opgeslagen. Vóór de worker start staat de overdracht als lopend geregistreerd; na ontvangst van de uitkomst wordt die markering verwijderd. Opslagfouten pauzeren de wachtrij; bij een mislukte startregistratie begint geen overdracht en blijft de opdracht in het geheugen. Verwijderen/annuleren wordt bij een opslagfout teruggedraaid in de wachtrij.
 - Wachtende taken keren **geblokkeerd** terug. Bekijk per taak de bronnen, het doel en de conflictkeuze, vink de controleverklaring aan en kies **Gecontroleerde wachtrij hervatten**. Dit autoriseert werken op de **huidige** inhoud, niet op een oude snapshot. Ook een opgeslagen vervang-/verplaatskeuze wordt pas na die controle uitgevoerd; actuele beschermde-padencontroles blijven gelden.
@@ -216,7 +216,7 @@ Schakel per geopend document **Automatische privé-herstelkopie op schijf** in. 
 - Bij gewijzigde, geldige UTF-8-tekst wordt ongeveer iedere twee seconden een atomische kopie gemaakt in `~/Library/Application Support/Vernier/Recovery/`. Het oorspronkelijke bestand wordt niet beschreven.
 - Er is maximaal één herstelschrijver per proces, ook als een editor wordt gesloten tijdens geblokkeerde I/O. Typen en handmatig opslaan wachten niet op die schrijver. De status toont of een kopie nog bezig is of niet kon worden bijgewerkt.
 - Herstelkopieën blijven bewust behouden na opslaan, verwerpen en sluiten. Uitschakelen stopt volgende kopieën; een al gestarte kopie kan nog afronden. Er is geen automatische opschoning of onbeperkte versiehistorie: één kopie wordt bijgewerkt per editorsessie.
-- Na opnieuw starten: kies **Herstelkopieën → Herstelmap openen**, selecteer het gewenste `draft-…json`-bestand en kies **Geselecteerd herstelbestand als concept openen**. Bekijk het resultaat en gebruik **Opslaan als** als de oorspronkelijke naam al bestaat. Herstel overschrijft nooit een bestaand bestand.
+- Na opnieuw starten: kies **☰ → Herstelkopieën → Herstelmap openen**, selecteer het gewenste `draft-…json`-bestand en kies **Geselecteerd herstelbestand als concept openen**. Bekijk het resultaat en gebruik **Opslaan als** als de oorspronkelijke naam al bestaat. Herstel overschrijft nooit een bestaand bestand.
 - Gebruik F8 voor herstelbestanden die naar de prullenmand mogen. Dit verwijdert niet het oorspronkelijke document. Herstelbestanden zijn maximaal 3 MiB JSON; de editorlimiet blijft 1 MiB tekst.
 - De achtergrondwriter, privacyrechten, externe wijzigingsweigering, veilig herstellen en behoud na subprocess-exit zonder Rust-destructors zijn getest. **Geen garantie voor de laatste toetsaanslagen, stroomuitval of alle bestandssysteemfouten.** Een kopie kan ouder zijn dan het scherm; controleer de status en sla belangrijke wijzigingen handmatig op.
 
@@ -475,7 +475,7 @@ Vink meerdere bestanden en/of mappen aan in de externe browser, of kies **Alles 
 
 In **Gereedschappen → Netwerk** kun je maximaal 128 benoemde profielen toevoegen, kiezen en verwijderen. Ze bewaren protocol, server/SSH-alias, poort, extern pad, netrc-opt-in en eventueel het CA-pad — geen wachtwoord, lokale bestandsselectie of uploadopdracht. Een bestaande profielnaam wordt niet stilzwijgend vervangen. Profielkeuze zet de actie altijd terug naar **Lijst** en maakt nooit automatisch verbinding.
 
-Profielen worden samen met de instellingen bewaard via **Instellingen bewaren** of bij normaal afsluiten. Ongeldige profielen en dubbele namen worden bij laden geweigerd zonder het bestaande bestand te overschrijven. Ook de uitvoer van instellingenopslag is begrensd op 1 MiB.
+Profielen worden samen met de instellingen bewaard via **☰ → Instellingen bewaren** of bij normaal afsluiten. Ongeldige profielen en dubbele namen worden bij laden geweigerd zonder het bestaande bestand te overschrijven. Ook de uitvoer van instellingenopslag is begrensd op 1 MiB.
 
 ## Meerdere lokale bronnen uploaden
 
@@ -534,7 +534,7 @@ Je kunt de beperking expliciet uitzetten voor een vertrouwde plugin. **Dan gelde
 
 ## Instellingen
 
-Tabs, paneelopties, favorieten, verbindingsprofielen en pluginregistraties worden atomisch bewaard bij afsluiten of via **Instellingen bewaren**:
+Tabs, paneelopties, favorieten, verbindingsprofielen en pluginregistraties worden atomisch bewaard bij afsluiten of via **☰ → Instellingen bewaren**:
 
 ```text
 ~/Library/Application Support/Vernier/settings.json

@@ -1814,7 +1814,7 @@ impl Panel {
             let mut cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(*width - 10.0, rect.height()));
             let text = self.cell_text(&entry, *column);
             let name = *column == Column::Name;
-            if name && self.look.icons {
+            if name && self.look.icons && self.view != View::Thumbs {
                 let icon = egui::Rect::from_min_size(cell.min, egui::vec2(16.0, rect.height()));
                 paint_icon(&painter, icon.shrink2(egui::vec2(0.0, (rect.height() - 16.0).max(0.0) / 2.0)), entry.directory, entry.link && self.look.overlay, &visuals, entry.name.starts_with('.'));
                 cell.min.x += 22.0;
@@ -2028,6 +2028,9 @@ impl Panel {
                     let v = ui.visuals();
                     let text = egui::RichText::new(label).size(12.0).color(if last { v.text_color() } else { v.weak_text_color() });
                     let response = ui.add(egui::Button::new(text).frame(false)).on_hover_text(acc.display().to_string());
+                    if n == 0 {
+                        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Opstartschijf"));
+                    }
                     if response.clicked() {
                         navigate = Some(acc.clone());
                         *active = id;
@@ -2063,7 +2066,7 @@ impl Panel {
                             }
                         }
                     });
-                    favorites.0.on_hover_text("Favoriete mappen");
+                    favorites.0.on_hover_text("Favoriete mappen").widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Favoriete mappen"));
                     let history = egui::containers::menu::MenuButton::from_button(egui::Button::new(egui::RichText::new(ph::CLOCK_COUNTER_CLOCKWISE).size(15.0)).frame(false).min_size(egui::vec2(24.0, 22.0))).ui(ui, |ui| {
                         for path in self.history(true) {
                             if ui.button(path.display().to_string()).clicked() {
@@ -2073,7 +2076,7 @@ impl Panel {
                             }
                         }
                     });
-                    history.0.on_hover_text("Mapgeschiedenis");
+                    history.0.on_hover_text("Mapgeschiedenis").widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Mapgeschiedenis"));
                     ui.add_enabled_ui(!self.forward.is_empty(), |ui| {
                         if icon_button(ui, ph::ARROW_RIGHT, "Vooruit").clicked() {
                             self.forward();
