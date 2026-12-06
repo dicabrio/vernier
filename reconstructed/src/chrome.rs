@@ -68,9 +68,63 @@ fn command_icon(command: &str) -> Option<&'static str> {
         "exchangeselection" => ph::SELECTION_INVERSE,
         "gotopreviousdir" => ph::ARROW_LEFT,
         "gotonextdir" => ph::ARROW_RIGHT,
-        "copyfullnamestoclip" => ph::CLIPBOARD_TEXT,
+        "copyfullnamestoclip" | "copynamestoclip" => ph::CLIPBOARD_TEXT,
+        "copytoclipboard" => ph::COPY_SIMPLE,
+        "cuttoclipboard" => ph::SCISSORS,
+        "pastefromclipboard" => ph::CLIPBOARD,
+        "selectall" => ph::CHECK_SQUARE,
+        "clearall" => ph::SQUARE,
+        "spreadselection" => ph::PLUS_SQUARE,
+        "shrinkselection" => ph::MINUS_SQUARE,
+        "editnewfile" => ph::FILE_PLUS,
+        "properties" | "setattrib" => ph::INFO,
+        "comparefilesbycontent" | "comparedirs" => ph::GIT_DIFF,
+        "netconnect" => ph::PLUGS_CONNECTED,
+        "netdisconnect" | "ftpdisconnect" => ph::PLUGS,
+        "opennewtab" => ph::PLUS,
+        "closecurrenttab" => ph::X,
+        "directoryhotlist" => ph::STAR,
+        "switchhidsys" => ph::EYE_SLASH,
+        "config" => ph::GEAR,
+        "configsavesettings" => ph::FLOPPY_DISK,
+        "helpindex" => ph::QUESTION,
+        "about" => ph::INFO,
+        "exit" => ph::SIGN_OUT,
         _ => return None,
     })
+}
+
+/// Fixed-width icon slot for menu rows, so labels line up whether or not a row has an icon.
+fn menu_glyph(name: &str) -> egui::Atom<'static> {
+    use egui::AtomExt;
+    use egui_phosphor::regular as ph;
+    let glyph = match name {
+        "Files" | "File Operations" => ph::FILES,
+        "Mark" => ph::CHECK_SQUARE_OFFSET,
+        "Commands" | "Tools" => ph::WRENCH,
+        "Net" | "Network" => ph::NETWORK,
+        "Show" | "View" => ph::EYE,
+        "Configuration" => ph::GEAR,
+        "Help" => ph::QUESTION,
+        "Print" => ph::PRINTER,
+        "Clipboard" => ph::CLIPBOARD,
+        "Security" => ph::SHIELD_CHECK,
+        "Misc" => ph::DOTS_THREE,
+        "Command Line" => ph::TERMINAL,
+        "Navigation" => ph::COMPASS,
+        "FTP" => ph::GLOBE,
+        "Source" => ph::SIDEBAR,
+        "Left" => ph::ARROW_LINE_LEFT,
+        "Right" => ph::ARROW_LINE_RIGHT,
+        "Sorting" => ph::SORT_ASCENDING,
+        "Custom Column Views" => ph::COLUMNS,
+        "View Modes" => ph::SQUARES_FOUR,
+        "Tabs" => ph::TABS,
+        "User" => ph::USER,
+        "Window" => ph::APP_WINDOW,
+        other => other,
+    };
+    egui::RichText::new(glyph).size(14.0).atom_size(egui::vec2(18.0, 14.0))
 }
 
 /// Frameless icon button with a tooltip and an accessible name.
@@ -248,15 +302,15 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 let menu = egui::containers::menu::MenuButton::from_button(egui::Button::new(egui::RichText::new(ph::LIST).size(17.0)).frame(false).min_size(egui::vec2(28.0, 24.0))).ui(ui, |ui| {
                     for (nl, english, wanted) in MENUS {
-                        ui.menu_button(if en { *english } else { *nl }, |ui| {
+                        ui.menu_button((menu_glyph(english), if en { *english } else { *nl }), |ui| {
                             egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
                                 for (section, items) in sections().iter().filter(|(s, _)| wanted.contains(&s.as_str())) {
-                                    ui.menu_button(section, |ui| {
+                                    ui.menu_button((menu_glyph(section), section.as_str()), |ui| {
                                         egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
                                             for (name, help) in items {
                                                 let label = if help.is_empty() { *name } else { *help };
                                                 let reason = not_applicable(name);
-                                                let response = ui.add_enabled(reason.is_none(), egui::Button::new(label));
+                                                let response = ui.add_enabled(reason.is_none(), egui::Button::new((menu_glyph(command_icon(name).unwrap_or("")), label)));
                                                 let response = response.on_hover_text(match reason {
                                                     Some(r) => format!("{name}: {r}"),
                                                     None => name.to_string(),
@@ -272,7 +326,7 @@ impl App {
                             });
                         });
                     }
-                    ui.menu_button("Start", |ui| {
+                    ui.menu_button((menu_glyph(ph::PLAY), "Start"), |ui| {
                         for (i, b) in self.tc.config.user_menu.iter().enumerate() {
                             if ui.button(&b.label).clicked() {
                                 run = Some(format!("cm_UserMenu{}", i + 1));
@@ -281,12 +335,12 @@ impl App {
                         }
                         ui.separator();
                         let c = &self.tc.config;
-                        let stored: Vec<(String, String)> = c.searches.iter().map(|x| (format!("🔍 {}", x.name), format!("LOADSEARCH {}", x.name)))
-                            .chain(c.renames.iter().map(|x| (format!("✎ {}", x.name), format!("MULTIRENAME {}", x.name))))
-                            .chain(c.syncs.iter().map(|x| (format!("⇄ {}", x.name), format!("SYNCOPEN {}", x.name))))
+                        let stored: Vec<(&str, String, String)> = c.searches.iter().map(|x| (ph::MAGNIFYING_GLASS, x.name.clone(), format!("LOADSEARCH {}", x.name)))
+                            .chain(c.renames.iter().map(|x| (ph::TEXTBOX, x.name.clone(), format!("MULTIRENAME {}", x.name))))
+                            .chain(c.syncs.iter().map(|x| (ph::ARROWS_LEFT_RIGHT, x.name.clone(), format!("SYNCOPEN {}", x.name))))
                             .collect();
-                        for (label, line) in stored {
-                            if ui.button(label).clicked() {
+                        for (glyph, label, line) in stored {
+                            if ui.add(egui::Button::new((menu_glyph(glyph), label))).clicked() {
                                 run = Some(line);
                                 ui.close();
                             }
@@ -306,7 +360,7 @@ impl App {
                     ui.separator();
                     let browsing = self.browsing();
                     ui.add_enabled_ui(browsing, |ui| {
-                        ui.menu_button("Favorieten", |ui| {
+                        ui.menu_button((menu_glyph(ph::STAR), "Favorieten"), |ui| {
                             if ui.button("Huidige map toevoegen").clicked() {
                                 let path = self.panels[self.active].directory.clone();
                                 if !self.favorites.contains(&path) {
@@ -333,7 +387,7 @@ impl App {
                                 self.favorites.remove(index);
                             }
                         });
-                        ui.menu_button("Herstelkopieën", |ui| {
+                        ui.menu_button((menu_glyph(ph::CLOCK_COUNTER_CLOCKWISE), "Herstelkopieën"), |ui| {
                             ui.label("Optionele editorherstelkopieën; kunnen ouder zijn dan je laatste wijzigingen. Openen maakt een nieuw concept, zonder oorspronkelijke bestanden te overschrijven.");
                             if ui.button("Herstelmap openen").clicked() {
                                 if let Some(path) = crate::recovery::directory() {
@@ -347,7 +401,7 @@ impl App {
                                 ui.close();
                             }
                         });
-                        if ui.button("Instellingen bewaren").clicked() {
+                        if ui.add(egui::Button::new((menu_glyph(ph::FLOPPY_DISK), "Instellingen bewaren"))).clicked() {
                             self.persist();
                             ui.close();
                         }
