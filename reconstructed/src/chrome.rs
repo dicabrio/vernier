@@ -26,6 +26,118 @@ const MENUS: &[(&str, &str, &[&str])] = &[
 type Section = (String, Vec<(&'static str, &'static str)>);
 
 /// TOTALCMD.INC grouped by its `[____Section____]` headers.
+/// System font (SF Pro) when present, then egui's defaults, plus the Phosphor icon glyphs.
+pub fn install_fonts(context: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    for (name, file, family) in [
+        ("sf", "/System/Library/Fonts/SFNS.ttf", egui::FontFamily::Proportional),
+        ("sf-mono", "/System/Library/Fonts/SFNSMono.ttf", egui::FontFamily::Monospace),
+    ] {
+        if let Ok(bytes) = std::fs::read(file) {
+            fonts.font_data.insert(name.into(), egui::FontData::from_owned(bytes).into());
+            fonts.families.entry(family).or_default().insert(0, name.into());
+        }
+    }
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    context.set_fonts(fonts);
+}
+
+/// Icon for a button-bar command; unknown commands keep their text label.
+fn command_icon(command: &str) -> Option<&'static str> {
+    use egui_phosphor::regular as ph;
+    Some(match command.to_ascii_lowercase().trim_start_matches("cm_") {
+        "copy" | "copyothertarget" => ph::COPY,
+        "renmov" => ph::ARROW_RIGHT,
+        "mkdir" => ph::FOLDER_PLUS,
+        "delete" => ph::TRASH,
+        "packfiles" => ph::FILE_ZIP,
+        "unpackfiles" => ph::ARCHIVE,
+        "searchfor" => ph::MAGNIFYING_GLASS,
+        "multirenamefiles" => ph::TEXTBOX,
+        "filesync" => ph::ARROWS_LEFT_RIGHT,
+        "ftpconnect" | "ftpnew" => ph::GLOBE,
+        "executedos" => ph::TERMINAL_WINDOW,
+        "srcshort" => ph::LIST_DASHES,
+        "srclong" => ph::ROWS,
+        "srcthumbs" => ph::SQUARES_FOUR,
+        "switchseparatetree" => ph::TREE_STRUCTURE,
+        "rereadsource" => ph::ARROW_CLOCKWISE,
+        "list" => ph::EYE,
+        "edit" => ph::NOTE_PENCIL,
+        "dirbranch" => ph::GIT_BRANCH,
+        "exchangeselection" => ph::SELECTION_INVERSE,
+        "gotopreviousdir" => ph::ARROW_LEFT,
+        "gotonextdir" => ph::ARROW_RIGHT,
+        "copyfullnamestoclip" => ph::CLIPBOARD_TEXT,
+        _ => return None,
+    })
+}
+
+/// Frameless icon button with a tooltip and an accessible name.
+pub fn icon_button(ui: &mut egui::Ui, glyph: &str, label: &str) -> egui::Response {
+    let response = ui.add(egui::Button::new(egui::RichText::new(glyph).size(15.0)).frame(false).min_size(egui::vec2(24.0, 22.0))).on_hover_text(label);
+    let enabled = ui.is_enabled();
+    let label = label.to_string();
+    response.widget_info(move || egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, &label));
+    response
+}
+
+/// The macOS-like look: all colours live here; panels read them back from `ui.visuals()`.
+pub fn apply_theme(context: &egui::Context, dark: bool, flat: bool) {
+    use egui::{Color32 as C, CornerRadius, Stroke};
+    let mut v = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+    let (ground, card, stripe, control, hover, line, text) = if dark {
+        (C::from_rgb(20, 20, 22), C::from_rgb(28, 28, 30), C::from_rgb(33, 33, 36), C::from_rgb(44, 44, 48), C::from_rgb(56, 56, 62), C::from_rgb(48, 48, 52), C::from_rgb(232, 232, 236))
+    } else {
+        (C::from_rgb(236, 236, 238), C::from_rgb(255, 255, 255), C::from_rgb(245, 245, 247), C::from_rgb(228, 228, 232), C::from_rgb(214, 214, 220), C::from_rgb(218, 218, 222), C::from_rgb(28, 28, 30))
+    };
+    let accent = if dark { C::from_rgb(10, 132, 255) } else { C::from_rgb(0, 122, 255) };
+    v.panel_fill = ground;
+    v.window_fill = card;
+    v.extreme_bg_color = card;
+    v.faint_bg_color = stripe;
+    v.code_bg_color = control;
+    v.override_text_color = Some(text);
+    v.hyperlink_color = if dark { C::from_rgb(74, 163, 255) } else { C::from_rgb(0, 110, 230) };
+    // Marked files: red text, as in Total Commander.
+    v.error_fg_color = if dark { C::from_rgb(255, 107, 94) } else { C::from_rgb(215, 0, 21) };
+    v.selection.bg_fill = if dark { C::from_rgb(10, 74, 143) } else { C::from_rgb(179, 215, 255) };
+    v.selection.stroke = Stroke::new(1.0_f32, accent);
+    v.window_stroke = Stroke::new(1.0_f32, line);
+    v.window_corner_radius = CornerRadius::same(10);
+    v.menu_corner_radius = CornerRadius::same(8);
+    for (w, fill) in [
+        (&mut v.widgets.noninteractive, card),
+        (&mut v.widgets.inactive, control),
+        (&mut v.widgets.hovered, hover),
+        (&mut v.widgets.active, hover),
+        (&mut v.widgets.open, control),
+    ] {
+        w.corner_radius = CornerRadius::same(6);
+        w.weak_bg_fill = fill;
+        w.bg_fill = fill;
+        w.expansion = 0.0;
+        w.bg_stroke = Stroke::NONE;
+        w.fg_stroke.color = text;
+    }
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, line);
+    v.widgets.noninteractive.fg_stroke.color = text;
+    if !flat {
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, line);
+    }
+    context.set_visuals(v);
+    context.all_styles_mut(|s| {
+        use egui::{FontFamily::Proportional as P, FontId, TextStyle as T};
+        s.text_styles.insert(T::Body, FontId::new(13.0, P));
+        s.text_styles.insert(T::Button, FontId::new(13.0, P));
+        s.text_styles.insert(T::Small, FontId::new(11.0, P));
+        s.text_styles.insert(T::Heading, FontId::new(17.0, P));
+        s.spacing.item_spacing = egui::vec2(6.0, 4.0);
+        s.spacing.button_padding = egui::vec2(8.0, 3.0);
+        s.spacing.menu_margin = egui::Margin::same(6);
+    });
+}
+
 fn sections() -> &'static [Section] {
     static SECTIONS: OnceLock<Vec<Section>> = OnceLock::new();
     SECTIONS.get_or_init(|| {
@@ -124,84 +236,151 @@ impl App {
     pub fn tc_top(&mut self, context: &egui::Context) {
         let mut run: Option<String> = None;
         let en = self.tc.config.language_en;
-        egui::TopBottomPanel::top("tc-menu").show(context, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                for (nl, english, wanted) in MENUS {
-                    ui.menu_button(if en { *english } else { *nl }, |ui| {
-                        egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
-                            for (section, items) in sections().iter().filter(|(s, _)| wanted.contains(&s.as_str())) {
-                                ui.menu_button(section, |ui| {
-                                    egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
-                                        for (name, help) in items {
-                                            let label = if help.is_empty() { *name } else { *help };
-                                            let reason = not_applicable(name);
-                                            let response = ui.add_enabled(reason.is_none(), egui::Button::new(label));
-                                            let response = response.on_hover_text(match reason {
-                                                Some(r) => format!("{name}: {r}"),
-                                                None => name.to_string(),
-                                            });
-                                            if response.clicked() {
-                                                run = Some(name.to_string());
-                                                ui.close();
+        use egui_phosphor::regular as ph;
+        let bar = context.style().visuals.window_fill;
+        egui::TopBottomPanel::top("tc-menu")
+            .show_separator_line(true)
+            .frame(egui::Frame::new().fill(bar).inner_margin(egui::Margin::symmetric(8, 5)))
+            .show(context, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let menu = egui::containers::menu::MenuButton::from_button(egui::Button::new(egui::RichText::new(ph::LIST).size(17.0)).frame(false).min_size(egui::vec2(28.0, 24.0))).ui(ui, |ui| {
+                    for (nl, english, wanted) in MENUS {
+                        ui.menu_button(if en { *english } else { *nl }, |ui| {
+                            egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
+                                for (section, items) in sections().iter().filter(|(s, _)| wanted.contains(&s.as_str())) {
+                                    ui.menu_button(section, |ui| {
+                                        egui::ScrollArea::vertical().max_height(560.0).show(ui, |ui| {
+                                            for (name, help) in items {
+                                                let label = if help.is_empty() { *name } else { *help };
+                                                let reason = not_applicable(name);
+                                                let response = ui.add_enabled(reason.is_none(), egui::Button::new(label));
+                                                let response = response.on_hover_text(match reason {
+                                                    Some(r) => format!("{name}: {r}"),
+                                                    None => name.to_string(),
+                                                });
+                                                if response.clicked() {
+                                                    run = Some(name.to_string());
+                                                    ui.close();
+                                                }
                                             }
-                                        }
+                                        });
                                     });
-                                });
-                            }
+                                }
+                            });
                         });
+                    }
+                    ui.menu_button("Start", |ui| {
+                        for (i, b) in self.tc.config.user_menu.iter().enumerate() {
+                            if ui.button(&b.label).clicked() {
+                                run = Some(format!("cm_UserMenu{}", i + 1));
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        let c = &self.tc.config;
+                        let stored: Vec<(String, String)> = c.searches.iter().map(|x| (format!("🔍 {}", x.name), format!("LOADSEARCH {}", x.name)))
+                            .chain(c.renames.iter().map(|x| (format!("✎ {}", x.name), format!("MULTIRENAME {}", x.name))))
+                            .chain(c.syncs.iter().map(|x| (format!("⇄ {}", x.name), format!("SYNCOPEN {}", x.name))))
+                            .collect();
+                        for (label, line) in stored {
+                            if ui.button(label).clicked() {
+                                run = Some(line);
+                                ui.close();
+                            }
+                        }
+                        for (label, line) in [("Zoekopdracht opslaan…", "SAVESEARCH"), ("Hernoeming opslaan…", "SAVERENAME"), ("Mappen als synchronisatie opslaan…", "SAVESYNC"), ("Lijst als paneel laden…", "LISTDIALOG")] {
+                            if ui.button(label).clicked() {
+                                run = Some(line.into());
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("Startmenu wijzigen…").clicked() {
+                            run = Some("cm_StartMenu".into());
+                            ui.close();
+                        }
                     });
-                }
-                ui.menu_button("Start", |ui| {
-                    for (i, b) in self.tc.config.user_menu.iter().enumerate() {
-                        if ui.button(&b.label).clicked() {
-                            run = Some(format!("cm_UserMenu{}", i + 1));
-                            ui.close();
-                        }
-                    }
                     ui.separator();
-                    let c = &self.tc.config;
-                    let stored: Vec<(String, String)> = c.searches.iter().map(|x| (format!("🔍 {}", x.name), format!("LOADSEARCH {}", x.name)))
-                        .chain(c.renames.iter().map(|x| (format!("✎ {}", x.name), format!("MULTIRENAME {}", x.name))))
-                        .chain(c.syncs.iter().map(|x| (format!("⇄ {}", x.name), format!("SYNCOPEN {}", x.name))))
-                        .collect();
-                    for (label, line) in stored {
-                        if ui.button(label).clicked() {
-                            run = Some(line);
+                    ui.menu_button("Favorieten", |ui| {
+                        if ui.button("Huidige map toevoegen").clicked() {
+                            let path = self.panels[self.active].directory.clone();
+                            if !self.favorites.contains(&path) {
+                                self.favorites.push(path);
+                            }
+                        }
+                        let mut go = None;
+                        let mut remove = None;
+                        for (index, path) in self.favorites.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                if ui.button(path.display().to_string()).clicked() {
+                                    go = Some(path.clone());
+                                }
+                                if ui.small_button("×").on_hover_text("Verwijderen").clicked() {
+                                    remove = Some(index);
+                                }
+                            });
+                        }
+                        if let Some(path) = go {
+                            self.panels[self.active].navigate(path);
                             ui.close();
                         }
-                    }
-                    for (label, line) in [("Zoekopdracht opslaan…", "SAVESEARCH"), ("Hernoeming opslaan…", "SAVERENAME"), ("Mappen als synchronisatie opslaan…", "SAVESYNC"), ("Lijst als paneel laden…", "LISTDIALOG")] {
-                        if ui.button(label).clicked() {
-                            run = Some(line.into());
+                        if let Some(index) = remove {
+                            self.favorites.remove(index);
+                        }
+                    });
+                    ui.menu_button("Herstelkopieën", |ui| {
+                        ui.label("Optionele editorherstelkopieën; kunnen ouder zijn dan je laatste wijzigingen. Openen maakt een nieuw concept, zonder oorspronkelijke bestanden te overschrijven.");
+                        if ui.button("Herstelmap openen").clicked() {
+                            if let Some(path) = crate::recovery::directory() {
+                                self.panels[self.active].navigate(path);
+                            }
                             ui.close();
                         }
-                    }
-                    ui.separator();
-                    if ui.button("Startmenu wijzigen…").clicked() {
-                        run = Some("cm_StartMenu".into());
+                        let sources = self.panels[self.active].selected_paths();
+                        if ui.add_enabled(self.idle() && self.queue.is_empty() && self.panels[self.active].ready() && sources.len() == 1, egui::Button::new("Geselecteerd herstelbestand als concept openen")).clicked() {
+                            self.start(crate::Job::Restore(sources[0].clone()), context.clone());
+                            ui.close();
+                        }
+                    });
+                    if ui.button("Instellingen bewaren").clicked() {
+                        self.persist();
                         ui.close();
                     }
                 });
-                ui.separator();
-                if ui.button("⌘ Opdrachten (F9)").clicked() {
-                    run = Some("cm_CommandBrowser".into());
-                }
-            });
-        });
-        let c = &self.tc.config;
-        if c.button_bar && !c.buttons.is_empty() {
-            egui::TopBottomPanel::top("tc-buttons").show(context, |ui| {
-                ui.horizontal_wrapped(|ui| {
+                menu.0.on_hover_text("Menu");
+                ui.add_space(6.0);
+                let c = &self.tc.config;
+                if c.button_bar {
                     for b in &c.buttons {
                         if b.command.is_empty() {
+                            ui.add_space(4.0);
                             ui.separator();
-                        } else if ui.add(egui::Button::new(&b.label).frame(!c.flat_buttons)).on_hover_text(format!("{} {}", b.command, b.params)).clicked() {
+                            ui.add_space(4.0);
+                            continue;
+                        }
+                        let key = commands::DEFAULT_KEYS.iter().chain(c.hotkeys.iter().map(|h| (h.key.as_str(), h.command.as_str())).collect::<Vec<_>>().iter())
+                            .find(|(_, command)| command.eq_ignore_ascii_case(&b.command))
+                            .map(|(key, _)| format!(" · {key}"))
+                            .unwrap_or_default();
+                        let hint = format!("{}{key}", b.label);
+                        let response = match command_icon(&b.command) {
+                            Some(glyph) => icon_button(ui, glyph, &hint),
+                            None => ui.add(egui::Button::new(&b.label).frame(!c.flat_buttons)).on_hover_text(format!("{} {}", b.command, b.params)),
+                        };
+                        if response.clicked() {
                             run = Some(format!("\u{1}{}", serde_json::to_string(b).unwrap_or_default()));
                         }
                     }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icon_button(ui, ph::COMMAND, "Opdrachten · F9").clicked() {
+                        run = Some("cm_CommandBrowser".into());
+                    }
                 });
             });
-        }
+        });
+        let c = &self.tc.config;
         if c.button_bar2 && !c.buttons2.is_empty() {
             egui::SidePanel::right("tc-buttons2").resizable(false).show(context, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
@@ -244,16 +423,21 @@ impl App {
             return;
         }
         let mut submit = None;
-        egui::TopBottomPanel::bottom("tc-cmdline").show(context, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(format!("{}>", self.panels[self.active].directory.display()));
+        let fill = context.style().visuals.panel_fill;
+        egui::TopBottomPanel::bottom("tc-cmdline").show_separator_line(false).frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(6, 2))).show(context, |ui| {
+            let v = ui.visuals();
+            egui::Frame::new().fill(v.window_fill).stroke(v.widgets.noninteractive.bg_stroke).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(format!("{} ›", self.panels[self.active].directory.display())).monospace().color(ui.visuals().weak_text_color()));
                 let id = egui::Id::new("tc-cmdline");
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut self.tc.cmdline)
                         .id(id)
                         .desired_width(f32::INFINITY)
-                        .hint_text("Shell-opdracht, cm_…, cd pad · Enter uitvoeren · ⇧Enter in Terminal · ↑/↓ geschiedenis"),
-                );
+                        .frame(false)
+                        .font(egui::TextStyle::Monospace)
+                        .hint_text("Opdracht, cm_… of cd"),
+                )
+                .on_hover_text("Enter uitvoeren · ⇧Enter in Terminal · ↑/↓ geschiedenis");
                 if std::mem::take(&mut self.tc.focus_cmdline) {
                     response.request_focus();
                 }
@@ -271,7 +455,7 @@ impl App {
                         self.execute(commands::Op::NextCmd, context);
                     }
                 }
-            });
+            }));
         });
         if let Some(shift) = submit {
             let line = std::mem::take(&mut self.tc.cmdline);

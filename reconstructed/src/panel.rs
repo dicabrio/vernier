@@ -94,19 +94,6 @@ impl Sort {
             Column::Kind => Sort::Kind,
         }
     }
-    fn label(self) -> &'static str {
-        match self {
-            Sort::Name => "Naam",
-            Sort::Extension => "Extensie",
-            Sort::Size => "Grootte",
-            Sort::Date => "Datum",
-            Sort::Unsorted => "Ongesorteerd",
-            Sort::Attributes => "Attributen",
-            Sort::Owner => "Eigenaar",
-            Sort::Comment => "Commentaar",
-            Sort::Kind => "Soort",
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -240,7 +227,6 @@ pub struct Look {
     pub drives: Vec<(String, PathBuf)>,
     pub favorites: Vec<PathBuf>,
     pub context: Vec<(String, String)>,
-    pub flat: bool,
 }
 
 /// What the user asked for while the panel was drawn.
@@ -390,6 +376,65 @@ pub fn format_time(time: SystemTime) -> String {
     )
 }
 
+/// Short local date for the file list: "vandaag 14:02", "gisteren 09:10", "2 nov 09:58", "12 mrt 2024".
+pub fn short_time(time: SystemTime) -> String {
+    fn local(t: SystemTime) -> Option<libc::tm> {
+        let seconds = match t.duration_since(SystemTime::UNIX_EPOCH) {
+            Ok(d) => d.as_secs() as i64,
+            Err(e) => -(e.duration().as_secs() as i64),
+        };
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        (!unsafe { libc::localtime_r(&(seconds as libc::time_t), &mut tm) }.is_null()).then_some(tm)
+    }
+    const MONTHS: [&str; 12] = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+    let (Some(tm), Some(now)) = (local(time), local(SystemTime::now())) else { return String::new() };
+    let days = |t: &libc::tm| (t.tm_year as i64) * 400 + t.tm_yday as i64;
+    let clock = format!("{:02}:{:02}", tm.tm_hour, tm.tm_min);
+    let month = MONTHS[tm.tm_mon.clamp(0, 11) as usize];
+    match days(&now) - days(&tm) {
+        0 => format!("vandaag {clock}"),
+        // Day numbers only compare within one year; January 1st falls back to the plain date.
+        1 => format!("gisteren {clock}"),
+        _ if tm.tm_year == now.tm_year => format!("{} {month} {clock}", tm.tm_mday),
+        _ => format!("{} {month} {}", tm.tm_mday, tm.tm_year + 1900),
+    }
+}
+
+/// Finder-style decimal size with a Dutch comma: "389 B", "18 kB", "201,6 MB".
+pub fn short_size(bytes: u64) -> String {
+    match bytes {
+        0..1_000 => format!("{bytes} B"),
+        1_000..1_000_000 => format!("{} kB", (bytes + 500) / 1_000),
+        _ => {
+            let (value, unit) = [(1e12, "TB"), (1e9, "GB"), (1e6, "MB")].into_iter().find(|(d, _)| bytes as f64 >= *d).unwrap();
+            format!("{:.1} {unit}", bytes as f64 / value).replace('.', ",")
+        }
+    }
+}
+
+/// Folder (filled, accent) or document (outline) glyph, with a small arrow for links.
+pub fn paint_icon(painter: &egui::Painter, rect: egui::Rect, directory: bool, link: bool, visuals: &egui::Visuals, faded: bool) {
+    let s = rect.width().min(rect.height());
+    let r = egui::Rect::from_center_size(rect.center(), egui::vec2(s, s));
+    let at = |x: f32, y: f32| r.min + egui::vec2(x * s, y * s);
+    let alpha = |c: egui::Color32| if faded { c.gamma_multiply(0.5) } else { c };
+    if directory {
+        let fill = alpha(visuals.hyperlink_color);
+        painter.add(egui::Shape::convex_polygon(vec![at(0.06, 0.2), at(0.4, 0.2), at(0.5, 0.31), at(0.5, 0.36), at(0.06, 0.36)], fill, egui::Stroke::NONE));
+        painter.rect_filled(egui::Rect::from_min_max(at(0.06, 0.3), at(0.94, 0.84)), s * 0.08, fill);
+    } else {
+        let stroke = egui::Stroke::new((s / 14.0).max(1.0), alpha(visuals.weak_text_color()));
+        let points = vec![at(0.22, 0.08), at(0.58, 0.08), at(0.8, 0.3), at(0.8, 0.92), at(0.22, 0.92), at(0.22, 0.08)];
+        painter.add(egui::Shape::line(points, stroke));
+        painter.add(egui::Shape::line(vec![at(0.58, 0.08), at(0.58, 0.3), at(0.8, 0.3)], stroke));
+    }
+    if link {
+        let stroke = egui::Stroke::new((s / 10.0).max(1.2), alpha(visuals.text_color()));
+        painter.add(egui::Shape::line(vec![at(0.12, 0.98), at(0.12, 0.68), at(0.42, 0.68)], stroke));
+        painter.add(egui::Shape::line_segment([at(0.12, 0.68), at(0.4, 0.96)], stroke));
+    }
+}
+
 pub fn user_name(uid: u32) -> String {
     thread_local! {
         static CACHE: RefCell<HashMap<u32, String>> = RefCell::new(HashMap::new());
@@ -527,6 +572,7 @@ pub struct Panel {
     pub tree: DirTree,
     pub view_mode: Option<usize>,
     pub focus_path: bool,
+    editing_path: bool,
     pending_navigation: Option<PathBuf>,
 }
 
@@ -595,6 +641,7 @@ impl Panel {
             tree: DirTree::default(),
             view_mode: None,
             focus_path: false,
+            editing_path: false,
             pending_navigation: None,
         };
         panel.load(directory, Request::Directory(PathBuf::new()), false);
@@ -1584,32 +1631,23 @@ impl Panel {
         }
     }
 
-    pub fn status_line(&self) -> String {
-        let visible = self.visible();
-        let (mut files, mut dirs, mut bytes) = (0, 0, 0u64);
-        for &i in &visible {
+    /// Panel footer: marking or counts on the left, free space on the right.
+    fn status_parts(&self, visible: &[usize]) -> (String, String) {
+        let (mut files, mut dirs, mut count, mut bytes) = (0, 0, 0, 0u64);
+        for &i in visible {
             let entry = &self.entries[i];
-            if entry.directory {
-                dirs += 1;
-            } else {
-                files += 1;
+            if entry.directory { dirs += 1 } else { files += 1 }
+            if self.marked.contains(&entry.path) {
+                count += 1;
+                bytes = bytes.saturating_add(self.size_of(entry).unwrap_or(0));
             }
-            bytes = bytes.saturating_add(self.size_of(entry).unwrap_or(0));
         }
-        let selected: Vec<_> = visible
-            .iter()
-            .map(|i| &self.entries[*i])
-            .filter(|e| self.marked.contains(&e.path))
-            .collect();
-        let selected_bytes: u64 = selected.iter().map(|e| self.size_of(e).unwrap_or(0)).sum();
-        format!(
-            "{} van {} geselecteerd ({}) · {files} bestanden, {dirs} mappen, {} · vrij: {}",
-            selected.len(),
-            visible.len(),
-            human_size(selected_bytes),
-            human_size(bytes),
-            free_space(&self.directory)
-        )
+        let left = if count > 0 {
+            format!("{count} van {} gemarkeerd · {}", visible.len(), short_size(bytes))
+        } else {
+            format!("{dirs} {}, {files} {}", if dirs == 1 { "map" } else { "mappen" }, if files == 1 { "bestand" } else { "bestanden" })
+        };
+        (left, free_short(&self.directory))
     }
 
     // ---------- thumbnails ----------
@@ -1677,26 +1715,11 @@ impl Panel {
             .map(|(_, color)| *color)
     }
 
-    fn icon(&self, entry: &Entry) -> &'static str {
-        if !self.look.icons {
-            return "";
-        }
-        if self.look.overlay && entry.link {
-            "🔗 "
-        } else if entry.directory {
-            "📁 "
-        } else if self.look.overlay && entry.executable() {
-            "⚙ "
-        } else {
-            "📄 "
-        }
-    }
-
     fn cell_text(&self, entry: &Entry, column: Column) -> String {
         match column {
             Column::Name => {
                 if self.look.icons {
-                    format!("{}{}", self.icon(entry), entry.name)
+                    entry.name.clone()
                 } else if entry.directory {
                     format!("[Map]  {}", entry.name)
                 } else if !entry.regular {
@@ -1707,11 +1730,11 @@ impl Panel {
             }
             Column::Ext => entry.extension(),
             Column::Size => match (entry.directory, self.size_of(entry)) {
-                (true, None) => "<MAP>".into(),
-                (_, Some(size)) => format!("{size} B"),
+                (true, None) => "—".into(),
+                (_, Some(size)) => short_size(size),
                 (false, None) => String::new(),
             },
-            Column::Date => entry.modified.map(format_time).unwrap_or_default(),
+            Column::Date => entry.modified.map(short_time).unwrap_or_default(),
             Column::Attributes => mode_string(entry),
             Column::Owner => user_name(entry.uid),
             Column::Comment => self.comment(entry).cloned().unwrap_or_default(),
@@ -1755,7 +1778,7 @@ impl Panel {
                 format!(
                     "{}\n{} · {}",
                     entry.path.display(),
-                    self.size_of(&entry).map(human_size).unwrap_or_else(|| "<MAP>".into()),
+                    self.size_of(&entry).map(|b| format!("{} ({b} bytes)", human_size(b))).unwrap_or_else(|| "Map".into()),
                     entry.modified.map(format_time).unwrap_or_default()
                 )
             } else {
@@ -1767,30 +1790,38 @@ impl Panel {
         response.widget_info(|| {
             egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected || marked, &label)
         });
-        let visuals = ui.visuals();
+        let visuals = ui.visuals().clone();
         let painter = ui.painter_at(rect);
-        if marked {
-            painter.rect_filled(rect, 2.0, visuals.selection.bg_fill);
-        } else if selected {
-            painter.rect_filled(rect, 2.0, visuals.widgets.active.weak_bg_fill);
+        // Cursor = bar (accent in the active panel), marking = red text, as in Total Commander.
+        if selected {
+            painter.rect_filled(rect, 4.0, if *active == id { visuals.selection.bg_fill } else { visuals.widgets.active.weak_bg_fill });
         } else if response.hovered() {
-            painter.rect_filled(rect, 2.0, visuals.widgets.hovered.weak_bg_fill);
-        }
-        if selected && !self.look.flat {
-            painter.rect_stroke(rect, 2.0, visuals.widgets.active.fg_stroke, egui::StrokeKind::Inside);
+            painter.rect_filled(rect, 4.0, visuals.widgets.inactive.weak_bg_fill);
+        } else if row % 2 == 1 && columns.len() > 1 {
+            painter.rect_filled(rect, 0.0, visuals.faint_bg_color);
         }
         let color = if marked {
-            visuals.selection.stroke.color
+            visuals.error_fg_color
         } else {
             self.color_of(&entry).unwrap_or(visuals.text_color())
         };
+        let dim = if marked { color.gamma_multiply(0.85) } else { visuals.weak_text_color() };
         let font = egui::TextStyle::Button.resolve(ui.style());
-        let mut x = rect.left() + 4.0;
+        let small = egui::TextStyle::Small.resolve(ui.style());
+        let small = egui::FontId::new(small.size + 1.0, small.family);
+        let mut x = rect.left() + 8.0;
         for (column, width) in columns.iter().zip(widths) {
-            let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(*width - 6.0, rect.height()));
+            let mut cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(*width - 10.0, rect.height()));
             let text = self.cell_text(&entry, *column);
-            let galley = ui.fonts_mut(|f| f.layout_no_wrap(text, font.clone(), color));
-            let align_right = matches!(column, Column::Size);
+            let name = *column == Column::Name;
+            if name && self.look.icons {
+                let icon = egui::Rect::from_min_size(cell.min, egui::vec2(16.0, rect.height()));
+                paint_icon(&painter, icon.shrink2(egui::vec2(0.0, (rect.height() - 16.0).max(0.0) / 2.0)), entry.directory, entry.link && self.look.overlay, &visuals, entry.name.starts_with('.'));
+                cell.min.x += 22.0;
+            }
+            let (font, color) = if name { (font.clone(), color) } else { (small.clone(), dim) };
+            let galley = ui.fonts_mut(|f| f.layout_no_wrap(text, font, color));
+            let align_right = matches!(column, Column::Size | Column::Date);
             let pos = if align_right {
                 egui::pos2(cell.right() - galley.size().x, cell.center().y - galley.size().y / 2.0)
             } else {
@@ -1872,12 +1903,12 @@ impl Panel {
         let mut event = PanelEvent::default();
         let mut navigate: Option<PathBuf> = None;
         self.receive_thumbs(ui.ctx());
+        use crate::chrome::icon_button;
+        use egui_phosphor::regular as ph;
+        let mut switch = None;
+        let mut close = false;
         ui.horizontal(|ui| {
-            ui.heading(format!(
-                "{}{}",
-                if id == 0 { "Links" } else { "Rechts" },
-                if *active == id { " · actief" } else { "" }
-            ));
+            ui.spacing_mut().item_spacing.x = 4.0;
             if self.look.drive_combo {
                 let current = self
                     .look
@@ -1888,7 +1919,7 @@ impl Panel {
                     .map(|(n, _)| n.clone())
                     .unwrap_or_else(|| "Volume".into());
                 egui::ComboBox::from_id_salt(("drive", id))
-                    .selected_text(current)
+                    .selected_text(format!("{} {current}", ph::HARD_DRIVES))
                     .show_ui(ui, |ui| {
                         for (name, path) in &self.look.drives {
                             if ui.selectable_label(false, name).clicked() {
@@ -1897,6 +1928,37 @@ impl Panel {
                             }
                         }
                     });
+            }
+            if self.look.dir_tabs {
+                for (index, tab) in self.tabs.iter().enumerate() {
+                    let on = index == self.tab_index;
+                    let mut button = egui::Button::new(egui::RichText::new(tab.title()).size(12.0)).corner_radius(5);
+                    button = if on {
+                        let v = ui.visuals();
+                        button.fill(if *active == id { v.selection.stroke.color } else { v.widgets.hovered.weak_bg_fill })
+                    } else {
+                        button.frame(false)
+                    };
+                    let response = ui.add(button).on_hover_text(tab.path.display().to_string());
+                    if response.clicked() {
+                        switch = Some(index);
+                    }
+                    if response.middle_clicked() && self.tabs.len() > 1 {
+                        switch = Some(index);
+                        close = true;
+                    }
+                    response.context_menu(|ui| {
+                        if ui.add_enabled(self.tabs.len() > 1, egui::Button::new("Tab sluiten (⌘W)")).clicked() {
+                            switch = Some(index);
+                            close = true;
+                            ui.close();
+                        }
+                    });
+                }
+                if icon_button(ui, ph::PLUS, "Nieuwe tab").clicked() && self.tabs.len() < 32 {
+                    self.tabs.push(Tab::new(self.directory.clone()));
+                    switch = Some(self.tabs.len() - 1);
+                }
             }
         });
         if self.look.drive_buttons {
@@ -1909,31 +1971,6 @@ impl Panel {
                 }
             });
         }
-        let mut switch = None;
-        let mut close = false;
-        if self.look.dir_tabs {
-            ui.horizontal_wrapped(|ui| {
-                for (index, tab) in self.tabs.iter().enumerate() {
-                    let response = ui
-                        .selectable_label(index == self.tab_index, tab.title())
-                        .on_hover_text(tab.path.display().to_string());
-                    if response.clicked() {
-                        switch = Some(index);
-                    }
-                    if response.middle_clicked() && self.tabs.len() > 1 {
-                        switch = Some(index);
-                        close = true;
-                    }
-                }
-                if ui.button("+ Tab").clicked() && self.tabs.len() < 32 {
-                    self.tabs.push(Tab::new(self.directory.clone()));
-                    switch = Some(self.tabs.len() - 1);
-                }
-                if ui.add_enabled(self.tabs.len() > 1, egui::Button::new("× Tab")).clicked() {
-                    close = true;
-                }
-            });
-        }
         if let Some(index) = switch {
             self.tab_index = index;
             *active = id;
@@ -1943,113 +1980,114 @@ impl Panel {
         } else if let Some(index) = switch {
             self.activate_tab(index);
         }
-        if self.look.breadcrumbs {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                let mut acc = PathBuf::new();
-                for component in self.directory.components() {
-                    acc.push(component);
-                    let label = match component {
-                        std::path::Component::RootDir => "/".to_string(),
-                        other => format!("{} ›", other.as_os_str().to_string_lossy()),
-                    };
-                    if ui.small_button(label).clicked() {
-                        navigate = Some(acc.clone());
-                        *active = id;
-                    }
-                }
-            });
-        }
         ui.horizontal(|ui| {
-            if ui.button("↑ Bovenliggende map").clicked() {
-                self.parent();
-                *active = id;
-            }
-            if ui.button("Vernieuwen").clicked() {
-                self.refresh();
-                *active = id;
-            }
-            if self.look.hist_hot_buttons {
-                ui.add_enabled_ui(!self.back.is_empty(), |ui| {
-                    if ui.small_button("◀").on_hover_text("Terug").clicked() {
-                        self.back();
-                        *active = id;
-                    }
-                });
-                ui.add_enabled_ui(!self.forward.is_empty(), |ui| {
-                    if ui.small_button("▶").on_hover_text("Vooruit").clicked() {
-                        self.forward();
-                        *active = id;
-                    }
-                });
-                ui.menu_button("🕘", |ui| {
-                    for path in self.history(true) {
-                        if ui.button(path.display().to_string()).clicked() {
-                            navigate = Some(path);
-                            *active = id;
-                            ui.close();
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("Mapgeschiedenis");
-                ui.menu_button("★", |ui| {
-                    for path in &self.look.favorites {
-                        if ui.button(path.display().to_string()).clicked() {
-                            navigate = Some(path.clone());
-                            *active = id;
-                            ui.close();
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("Favoriete mappen");
-            }
-        });
-        if self.look.cur_dir {
-            ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let editing = self.look.cur_dir || self.editing_path || self.focus_path;
+            let icons = 6.0 * 26.0;
+            if editing {
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut self.location)
-                        .desired_width((ui.available_width() - 55.0).max(30.0))
+                        .desired_width((ui.available_width() - icons).max(60.0))
                         .hint_text("Absoluut mappad"),
                 );
                 if std::mem::take(&mut self.focus_path) {
+                    self.editing_path = true;
                     response.request_focus();
                 }
                 *typing |= response.has_focus() || response.lost_focus();
                 if response.has_focus() {
                     *active = id;
                 }
-                let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if ui.button("Ga").clicked() || enter {
-                    navigate = Some(PathBuf::from(&self.location));
+                if response.lost_focus() {
+                    if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        navigate = Some(PathBuf::from(&self.location));
+                        *active = id;
+                    }
+                    self.editing_path = false;
+                }
+            } else if self.look.breadcrumbs {
+                let parts: Vec<_> = self.directory.components().collect();
+                let mut acc = PathBuf::new();
+                // Keep only the last crumbs that fit; earlier ones collapse to "…".
+                let room = (ui.available_width() - icons).max(60.0);
+                let mut start = 0;
+                let width = |c: &std::path::Component| c.as_os_str().to_string_lossy().chars().count() as f32 * 7.0 + 18.0;
+                while start + 1 < parts.len() && parts[start..].iter().map(width).sum::<f32>() > room {
+                    start += 1;
+                }
+                for (n, component) in parts.iter().enumerate() {
+                    acc.push(component);
+                    if n < start && n > 0 {
+                        continue;
+                    }
+                    let last = n + 1 == parts.len();
+                    let label = match component {
+                        std::path::Component::RootDir => ph::HARD_DRIVE.to_string(),
+                        other => other.as_os_str().to_string_lossy().into_owned(),
+                    };
+                    let v = ui.visuals();
+                    let text = egui::RichText::new(label).size(12.0).color(if last { v.text_color() } else { v.weak_text_color() });
+                    let response = ui.add(egui::Button::new(text).frame(false)).on_hover_text(acc.display().to_string());
+                    if response.clicked() {
+                        navigate = Some(acc.clone());
+                        *active = id;
+                    }
+                    if n == 0 && start > 1 {
+                        ui.weak("› …");
+                    }
+                    if !last {
+                        ui.weak("›");
+                    }
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if icon_button(ui, ph::PENCIL_SIMPLE, "Pad bewerken").clicked() {
+                    self.focus_path = true;
                     *active = id;
                 }
+                if icon_button(ui, ph::ARROW_CLOCKWISE, "Vernieuwen").clicked() {
+                    self.refresh();
+                    *active = id;
+                }
+                if icon_button(ui, ph::ARROW_UP, "Bovenliggende map").clicked() {
+                    self.parent();
+                    *active = id;
+                }
+                if self.look.hist_hot_buttons {
+                    let favorites = egui::containers::menu::MenuButton::from_button(egui::Button::new(egui::RichText::new(ph::STAR).size(15.0)).frame(false).min_size(egui::vec2(24.0, 22.0))).ui(ui, |ui| {
+                        for path in &self.look.favorites {
+                            if ui.button(path.display().to_string()).clicked() {
+                                navigate = Some(path.clone());
+                                *active = id;
+                                ui.close();
+                            }
+                        }
+                    });
+                    favorites.0.on_hover_text("Favoriete mappen");
+                    let history = egui::containers::menu::MenuButton::from_button(egui::Button::new(egui::RichText::new(ph::CLOCK_COUNTER_CLOCKWISE).size(15.0)).frame(false).min_size(egui::vec2(24.0, 22.0))).ui(ui, |ui| {
+                        for path in self.history(true) {
+                            if ui.button(path.display().to_string()).clicked() {
+                                navigate = Some(path);
+                                *active = id;
+                                ui.close();
+                            }
+                        }
+                    });
+                    history.0.on_hover_text("Mapgeschiedenis");
+                    ui.add_enabled_ui(!self.forward.is_empty(), |ui| {
+                        if icon_button(ui, ph::ARROW_RIGHT, "Vooruit").clicked() {
+                            self.forward();
+                            *active = id;
+                        }
+                    });
+                    ui.add_enabled_ui(!self.back.is_empty(), |ui| {
+                        if icon_button(ui, ph::ARROW_LEFT, "Terug").clicked() {
+                            self.back();
+                            *active = id;
+                        }
+                    });
+                }
             });
-        }
-        ui.horizontal(|ui| {
-            ui.label("Filter:");
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.filter)
-                    .hint_text("Deel van bestandsnaam")
-                    .desired_width(150.0),
-            );
-            *typing |= response.has_focus() || response.lost_focus();
-            if response.has_focus() {
-                *active = id;
-            }
-            if ui.button("Wis").clicked() {
-                self.filter.clear();
-            }
-            egui::ComboBox::from_id_salt("sort")
-                .selected_text(self.sort.label())
-                .show_ui(ui, |ui| {
-                    for sort in [Sort::Name, Sort::Extension, Sort::Size, Sort::Date, Sort::Unsorted] {
-                        ui.selectable_value(&mut self.sort, sort, sort.label());
-                    }
-                });
-            ui.checkbox(&mut self.descending, "Aflopend");
-            ui.checkbox(&mut self.hidden, "Verborgen");
         });
         let mut badges = Vec::new();
         if self.branch {
@@ -2066,38 +2104,46 @@ impl Panel {
             TypeFilter::Executables => badges.push("Alleen programma's".into()),
             TypeFilter::Mask(m) => badges.push(format!("Masker: {m}")),
         }
+        if !self.filter.is_empty() {
+            badges.push(format!("Filter: {}", self.filter));
+        }
         if !badges.is_empty() {
-            ui.colored_label(egui::Color32::YELLOW, badges.join(" · "));
+            ui.label(egui::RichText::new(badges.join(" · ")).small().color(ui.visuals().warn_fg_color));
         }
         if self.loading {
             // No animated spinner: a blocked filesystem must not drive continuous GPU redraws.
-            ui.label("Map lezen… Navigeren blijft mogelijk. macOS-toegang moet je zelf toestaan; geblokkeerde OS-aanroepen zijn niet direct annuleerbaar.");
+            ui.weak("Map lezen…").on_hover_text("Navigeren blijft mogelijk. macOS-toegang moet je zelf toestaan; geblokkeerde OS-aanroepen zijn niet direct annuleerbaar.");
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
         if self.sizes_pending {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
         if !self.error.is_empty() {
-            ui.colored_label(egui::Color32::LIGHT_RED, &self.error);
+            ui.colored_label(ui.visuals().error_fg_color, &self.error);
         }
         let visible = self.visible();
         if self.selected.is_some_and(|index| !visible.contains(&index)) {
             self.selected = None;
         }
-        if self.look.status_bar {
-            ui.small(self.status_line());
-        } else {
-            ui.label(format!(
-                "{} van {} items · {} geselecteerd (⌘klik / ⇧klik)",
-                visible.len(),
-                self.entries.len(),
-                self.selected_paths().len()
-            ));
-        }
+        egui::TopBottomPanel::bottom(ui.id().with(("panel-status", id)))
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)))
+            .show_separator_line(true)
+            .show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if self.look.status_bar {
+                        let (left, right) = self.status_parts(&visible);
+                        ui.label(egui::RichText::new(left).small().color(ui.visuals().weak_text_color()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(egui::RichText::new(right).small().color(ui.visuals().weak_text_color()));
+                        });
+                    } else {
+                        ui.small(format!("{} van {} items · {} geselecteerd", visible.len(), self.entries.len(), self.selected_paths().len()));
+                    }
+                });
+            });
         if let Some(quick) = &self.quick {
-            ui.colored_label(egui::Color32::LIGHT_BLUE, format!("Snel zoeken: {quick}▏ (Esc sluit, ↑/↓ volgende)"));
+            ui.colored_label(ui.visuals().hyperlink_color, format!("{} {quick}▏", ph::MAGNIFYING_GLASS)).on_hover_text("Snel zoeken · Esc sluit · ↑/↓ volgende");
         }
-        ui.separator();
         match self.view {
             View::Tree => {
                 if let Some(path) = self.tree.show(ui, &self.directory.clone(), self.hidden) {
@@ -2141,22 +2187,36 @@ impl Panel {
             })
             .collect();
         if self.look.tab_header {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 0.0;
-                for (column, width) in columns.iter().zip(&widths) {
-                    let sort = Sort::of(*column);
-                    let arrow = if self.sort == sort { if self.descending { " ▼" } else { " ▲" } } else { "" };
-                    if ui
-                        .add_sized([*width, 18.0], egui::Button::new(format!("{}{arrow}", column.label())).frame(!self.look.flat))
-                        .clicked()
-                    {
-                        self.set_sort(sort);
-                        *active = id;
-                    }
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(total, 22.0), egui::Sense::hover());
+            let v = ui.visuals().clone();
+            let painter = ui.painter_at(rect);
+            painter.hline(rect.x_range(), rect.bottom() - 0.5, v.widgets.noninteractive.bg_stroke);
+            let font = egui::TextStyle::Small.resolve(ui.style());
+            let mut x = rect.left();
+            for (column, width) in columns.iter().zip(&widths) {
+                let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(*width, rect.height()));
+                x += width;
+                let sort = Sort::of(*column);
+                let arrow = if self.sort == sort { if self.descending { " ▼" } else { " ▲" } } else { "" };
+                let label = format!("{}{arrow}", column.label());
+                let response = ui.interact(cell, ui.id().with(("head", *column as u8)), egui::Sense::click());
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+                if response.hovered() {
+                    painter.rect_filled(cell.shrink(1.0), 4.0, v.widgets.inactive.weak_bg_fill);
                 }
-            });
+                let color = if self.sort == sort { v.text_color() } else { v.weak_text_color() };
+                let galley = ui.fonts_mut(|f| f.layout_no_wrap(label, font.clone(), color));
+                let y = cell.center().y - galley.size().y / 2.0;
+                let left = cell.left() + 8.0 + if *column == Column::Name && self.look.icons { 22.0 } else { 0.0 };
+                let pos = if matches!(column, Column::Size | Column::Date) { egui::pos2(cell.right() - 2.0 - galley.size().x, y) } else { egui::pos2(left, y) };
+                painter.galley(pos, galley, color);
+                if response.clicked() {
+                    self.set_sort(sort);
+                    *active = id;
+                }
+            }
         }
-        let row_height = ui.text_style_height(&egui::TextStyle::Button).max(20.0);
+        let row_height = ui.text_style_height(&egui::TextStyle::Button).max(24.0);
         let spacing = ui.spacing().item_spacing.y;
         let mut scroll = egui::ScrollArea::vertical().id_salt("files").auto_shrink([false, false]);
         if self.scroll_to_selection {
@@ -2229,15 +2289,7 @@ impl Panel {
                                     let drawn = egui::Rect::from_center_size(image_rect.center(), ts * scale);
                                     ui.painter().image(texture.id(), drawn, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
                                 }
-                                _ => {
-                                    ui.painter().text(
-                                        image_rect.center(),
-                                        egui::Align2::CENTER_CENTER,
-                                        if entry.directory { "📁" } else { "📄" },
-                                        egui::FontId::proportional(size * 0.4),
-                                        ui.visuals().text_color(),
-                                    );
-                                }
+                                _ => paint_icon(ui.painter(), egui::Rect::from_center_size(image_rect.center(), egui::vec2(size * 0.5, size * 0.5)), entry.directory, entry.link, ui.visuals(), false),
                             }
                             let label_rect = egui::Rect::from_min_size(egui::pos2(rect.left(), image_rect.bottom() + 2.0), egui::vec2(tile.x, label));
                             self.row(ui, index, label_rect, &[Column::Name], &[tile.x], visible, position, active, id, event);
@@ -2279,23 +2331,30 @@ fn thumbnail(path: &Path, size: u32) -> Option<([usize; 2], Vec<u8>)> {
     Some(([image.width() as usize, image.height() as usize], image.into_raw()))
 }
 
-pub fn free_space(path: &Path) -> String {
+fn free_short(path: &Path) -> String {
     use std::os::unix::ffi::OsStrExt;
-    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-        return "?".into();
-    };
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return String::new() };
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statvfs(c.as_ptr(), &mut stat) } != 0 {
-        return "?".into();
+        return String::new();
     }
     let free = stat.f_bavail as u64 * stat.f_frsize;
-    let total = stat.f_blocks as u64 * stat.f_frsize;
-    format!("{} van {}", human_size(free), human_size(total))
+    format!("{} vrij van {}", short_size(free), short_size(stat.f_blocks as u64 * stat.f_frsize))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn short_size_and_time_read_like_finder() {
+        assert_eq!(short_size(389), "389 B");
+        assert_eq!(short_size(17_975), "18 kB");
+        assert_eq!(short_size(201_565_645), "201,6 MB");
+        assert_eq!(short_size(6_540_910_592), "6,5 GB");
+        let now = SystemTime::now();
+        assert!(short_time(now).starts_with("vandaag "));
+        assert!(short_time(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(86_400 * 400)).ends_with("1971"));
+    }
     #[test]
     fn superseded_scans_never_publish_stale_rows_and_workers_are_bounded() {
         let temp = tempfile::tempdir().unwrap();

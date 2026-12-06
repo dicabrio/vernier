@@ -107,6 +107,7 @@ pub struct State {
     pub browser_key: String,
     pub viewer_find: String,
     pub viewer_encoding: Option<crate::encoding::Encoding>,
+    pub title: String,
 }
 
 impl Default for State {
@@ -141,6 +142,7 @@ impl Default for State {
             browser_key: String::new(),
             viewer_find: String::new(),
             viewer_encoding: None,
+            title: String::new(),
         }
     }
 }
@@ -2074,12 +2076,7 @@ impl App {
 
     fn apply_look(&mut self, context: &egui::Context) {
         let c = &self.tc.config;
-        let mut visuals = if c.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
-        if c.flat_interface {
-            visuals.widgets.inactive.bg_stroke = egui::Stroke::NONE;
-            visuals.widgets.noninteractive.bg_stroke = egui::Stroke::NONE;
-        }
-        context.set_visuals(visuals);
+        crate::chrome::apply_theme(context, c.dark, c.flat_interface);
         context.set_zoom_factor(c.zoom);
         crate::encoding::set_zip_names(c.zip_names);
         let colors: Vec<_> = c
@@ -2129,7 +2126,6 @@ impl App {
                 drives: self.tc.drives.clone(),
                 favorites: self.favorites.clone(),
                 context: context_items.clone(),
-                flat: c.flat_buttons,
             });
         }
     }

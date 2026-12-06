@@ -233,7 +233,7 @@ impl App {
             other_remote_browser: None,
             editor: None,
             pending: None,
-            status: "Tab wisselt paneel · ↑/↓ selecteert · Enter opent map of tekstvoorbeeld"
+            status: ""
                 .into(),
             protected: files::protected_roots(),
             smoke_frames: smoke.then_some(0),
@@ -1104,97 +1104,78 @@ impl App {
         self.pump_queue(context);
         self.shortcuts(context);
         self.tc_top(context);
-        egui::TopBottomPanel::top("toolbar").show(context, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading("Vernier");
-                ui.label("macOS · tweepaneels-bestandsbeheerder");
-                ui.add_enabled_ui(self.browsing(), |ui| {
-                    ui.menu_button("Favorieten", |ui| {
-                        if ui.button("Huidige map toevoegen").clicked() {
-                            let path = self.panels[self.active].directory.clone();
-                            if !self.favorites.contains(&path) {
-                                self.favorites.push(path);
+        let directory = &self.panels[self.active].directory;
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let parent = directory.parent().map(|p| match p.strip_prefix(&home) {
+            Ok(rest) if !home.as_os_str().is_empty() => PathBuf::from("~").join(rest).display().to_string(),
+            _ => p.display().to_string(),
+        });
+        let name = directory.file_name().map_or("/".into(), |n| n.to_string_lossy());
+        let title = parent.map_or(format!("{name} — Vernier"), |p| format!("{name} — {}", p.trim_end_matches('/')));
+        if self.tc.title != title {
+            context.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.tc.title = title;
+        }
+        if self.tc.config.key_buttons {
+            egui::TopBottomPanel::bottom("fkeys").show_separator_line(false).frame(egui::Frame::new().fill(context.style().visuals.panel_fill).inner_margin(egui::Margin::symmetric(6, 5))).show(context, |ui| {
+                ui.add_enabled_ui(self.panels_unblocked(), |ui| {
+                    let selected = !self.panels[self.active].selected_paths().is_empty();
+                    let keys = [
+                        ("F3", "Bekijken", Action::View),
+                        ("F4", "Bewerken", Action::Edit),
+                        ("F5", "Kopiëren", Action::Copy),
+                        ("F6", "Verplaatsen", Action::Move),
+                        ("⇧F6", "Hernoemen", Action::Rename),
+                        ("F7", "Nieuwe map", Action::Mkdir),
+                        ("⇧F4", "Nieuw bestand", Action::NewFile),
+                        ("F8", "Prullenmand", Action::Trash),
+                        ("", "Gereedschappen…", Action::Tools),
+                    ];
+                    let gap = ui.spacing().item_spacing.x;
+                    let width = (ui.available_width() - gap * (keys.len() - 1) as f32) / keys.len() as f32;
+                    ui.horizontal(|ui| {
+                        for (key, label, action) in keys {
+                            let enabled = self.action_ready(action)
+                                && ((action == Action::Copy && self.has_browser())
+                                    || selected
+                                    || matches!(action, Action::Mkdir | Action::NewFile | Action::Tools));
+                            let mut text = egui::text::LayoutJob::default();
+                            let weak = ui.visuals().weak_text_color();
+                            let font = egui::TextStyle::Small.resolve(ui.style());
+                            if !key.is_empty() {
+                                text.append(key, 0.0, egui::TextFormat::simple(font, weak));
+                            }
+                            text.append(label, 6.0, egui::TextFormat::simple(egui::TextStyle::Button.resolve(ui.style()), ui.visuals().text_color()));
+                            let button = egui::Button::new(text).min_size(egui::vec2(width, 26.0));
+                            if ui.add_enabled(enabled, button).clicked() {
+                                self.request(action, context);
                             }
                         }
-                        let mut go = None;
-                        let mut remove = None;
-                        for (index, path) in self.favorites.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                if ui.button(path.display().to_string()).clicked() {
-                                    go = Some(path.clone());
-                                }
-                                if ui.small_button("×").clicked() {
-                                    remove = Some(index);
-                                }
-                            });
-                        }
-                        if let Some(path) = go {
-                            self.panels[self.active].navigate(path);
-                            ui.close();
-                        }
-                        if let Some(index) = remove {
-                            self.favorites.remove(index);
-                        }
                     });
-                    ui.menu_button("Herstelkopieën", |ui| {
-                        ui.label("Optionele editorherstelkopieën; kunnen ouder zijn dan je laatste wijzigingen. Openen maakt een nieuw concept, zonder oorspronkelijke bestanden te overschrijven.");
-                        if ui.button("Herstelmap openen").clicked() { if let Some(path) = recovery::directory() { self.panels[self.active].navigate(path); } ui.close(); }
-                        let sources = self.panels[self.active].selected_paths();
-                        if ui.add_enabled(self.idle() && self.queue.is_empty() && self.panels[self.active].ready() && sources.len() == 1, egui::Button::new("Geselecteerd herstelbestand als concept openen")).clicked() { self.start(Job::Restore(sources[0].clone()), context.clone()); ui.close(); }
-                    });
-                    if ui.button("Instellingen bewaren").clicked() {
-                        self.persist();
+                });
+            });
+        }
+        self.tc_bottom(context);
+        egui::TopBottomPanel::bottom("status").show_separator_line(false).frame(egui::Frame::new().fill(context.style().visuals.panel_fill).inner_margin(egui::Margin::symmetric(10, 3))).show(context, |ui| {
+            ui.horizontal(|ui| {
+                use egui_phosphor::regular as ph;
+                if self.pending.is_some() {
+                    ui.spinner();
+                    ui.label(self.control.status.lock().unwrap().as_str());
+                    ui.weak(format!("{} items · {}", self.control.items.load(Ordering::Relaxed), panel::short_size(self.control.bytes.load(Ordering::Relaxed))));
+                    if ui.button("Annuleren").on_hover_text("Taakannulering draait voltooide wijzigingen niet terug.").clicked() { self.control.cancelled.store(true, Ordering::Relaxed); }
+                    context.request_repaint_after(Duration::from_millis(100));
+                } else {
+                    ui.label(egui::RichText::new(&self.status).small());
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let tasks = if self.queue.is_empty() { "Taken".to_string() } else { format!("Taken · {} in wachtrij", self.queue.len()) };
+                    if ui.add(egui::Button::new(egui::RichText::new(format!("{} {tasks}", ph::LIST_CHECKS)).small()).frame(false)).on_hover_text("Taken en geschiedenis").clicked() { self.tasks_open = true; }
+                    if self.has_browser() {
+                        ui.weak(ph::INFO).on_hover_text("Twee onafhankelijke browsers · Ctrl+Tab wisselt paneel · Escape gaat terug/sluit de actieve browser.\nF5 gebruikt het actieve paneel: lokaal → extern uploaden, archief/extern → lokaal uitpakken/downloaden.\nArchief/extern → extern via F5: nieuwe doelmap, private (mogelijk ontsleutelde) momentopname en aparte uploadbevestiging. Naar archief: nieuwe kopie naast het buitenste doelarchief, instellingen uit de DOELbrowser. F6 niet ondersteund.");
                     }
                 });
             });
-            if self.tc.config.key_buttons { ui.add_enabled_ui(self.panels_unblocked(), |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let selected = !self.panels[self.active].selected_paths().is_empty();
-                    for (label, action) in [
-                        ("F3 Bekijken", Action::View),
-                        ("F4 Bewerken", Action::Edit),
-                        ("⇧F4 Nieuw bestand", Action::NewFile),
-                        ("F5 Kopiëren", Action::Copy),
-                        ("F6 Verplaatsen", Action::Move),
-                        ("⇧F6 Hernoemen", Action::Rename),
-                        ("F7 Nieuwe map", Action::Mkdir),
-                        ("F8 Prullenmand", Action::Trash),
-                        ("⌘R Vernieuwen", Action::Refresh),
-                        ("Gereedschappen…", Action::Tools),
-                    ] {
-                        if ui
-                            .add_enabled(
-                                self.action_ready(action)
-                                    && ((action == Action::Copy && self.has_browser()) || selected
-                                        || matches!(
-                                            action,
-                                            Action::Mkdir
-                                                | Action::NewFile
-                                                | Action::Refresh
-                                                | Action::Tools
-                                        )),
-                                egui::Button::new(label),
-                            )
-                            .clicked()
-                        {
-                            self.request(action, context);
-                        }
-                    }
-                });
-            }); }
-        });
-        self.tc_bottom(context);
-        egui::TopBottomPanel::bottom("status").show(context, |ui| {
-            ui.label(&self.status);
-            if ui.button(format!("Taken / geschiedenis · {} in wachtrij", self.queue.len())).clicked() { self.tasks_open = true; }
-            if self.pending.is_some() {
-                ui.spinner();
-                ui.label(self.control.status.lock().unwrap().as_str());
-                ui.label(format!("{} items · {} bytes verwerkt", self.control.items.load(Ordering::Relaxed), self.control.bytes.load(Ordering::Relaxed)));
-                if ui.button("Annuleren").clicked() { self.control.cancelled.store(true, Ordering::Relaxed); }
-                context.request_repaint_after(Duration::from_millis(100));
-            }
-            ui.small("⌘A alles selecteren · Spatie markeren · F-toetsen kunnen Fn vereisen. Taakannulering draait voltooide wijzigingen niet terug.");
         });
         let mut view = None;
         let mut remote_event = None;
@@ -1207,14 +1188,16 @@ impl App {
         let browser_enabled = unblocked && self.pending.is_none() && self.queue.is_empty();
         let mut panel_events = vec![];
         egui::CentralPanel::default().show(context, |ui| {
-            if self.browser_at(0) && self.browser_at(1) { ui.small("Twee onafhankelijke browsers · Ctrl+Tab wisselt paneel · Escape gaat terug/sluit de actieve browser. Archief/extern → extern via F5: nieuwe doelmap, private (mogelijk ontsleutelde) momentopname en aparte uploadbevestiging. Naar archief: nieuwe kopie naast het buitenste doelarchief, instellingen uit de DOELbrowser. F6 niet ondersteund."); }
             let mut typing = false;
             let mut columns = self.pane_uis(ui);
             {
                 for (index, column) in columns.iter_mut().enumerate() {
                     if column.max_rect().width() < 40.0 || column.max_rect().height() < 40.0 { continue; }
-                    let pane = column.push_id(index, |ui| {
-                        if browser_open { ui.small(if index == self.active { "Actief paneel" } else { "Inactief paneel" }); }
+                    let visuals = ui.visuals();
+                    let stroke = if index == self.active { egui::Stroke::new(1.5_f32, visuals.selection.stroke.color) } else { visuals.widgets.noninteractive.bg_stroke };
+                    let card = egui::Frame::new().fill(visuals.window_fill).stroke(stroke).corner_radius(8).inner_margin(egui::Margin::same(6));
+                    let pane = column.push_id(index, |ui| card.show(ui, |ui| {
+                        ui.set_min_size(ui.available_size());
                         if index == self.browser_side {
                             if let Some(browser) = &mut self.archive {
                                 let mut input = false; archive_event = Some(browser.show(ui, browser_enabled, &mut input)); typing |= input; return;
@@ -1231,13 +1214,12 @@ impl App {
                             }
                         }
                         ui.add_enabled_ui(unblocked, |ui| {
-                            if browser_open { ui.small("F5 gebruikt het actieve paneel: lokaal → extern uploaden, archief/extern → lokaal uitpakken/downloaden. Ctrl+Tab wisselt paneel buiten tekstinvoer; Tab bedient widgets."); }
                             if self.panels[index].view == panel::View::QuickView { self.show_quick_panel(ui, index); return; }
                             let result = self.panels[index].show(ui, index, &mut self.active, &mut typing);
                             if browser_enabled { view = view.take().or(result.preview.map(|path| (index, path))); }
                             panel_events.push((index, result.command, result.other, result.drop));
                         });
-                    });
+                    }));
                     if browser_open && unblocked && context.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|pos| pane.response.rect.contains(pos))) {
                         self.active = index;
                         if let Some(response) = context.memory(|m| m.focused()).and_then(|id| context.read_response(id)) && (response.layer_id != pane.response.layer_id || !pane.response.rect.contains(response.rect.center())) { context.memory_mut(|m| m.surrender_focus(response.id)); }
@@ -2028,7 +2010,8 @@ fn main() -> eframe::Result {
         "Vernier",
         options,
         Box::new(move |cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            chrome::install_fonts(&cc.egui_ctx);
+            chrome::apply_theme(&cc.egui_ctx, true, false);
             let mut app = App::new(start, smoke);
             if !smoke && let Some(path) = settings::path() {
                 match settings::lock(&path)
