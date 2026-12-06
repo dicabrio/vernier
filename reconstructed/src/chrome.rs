@@ -94,7 +94,7 @@ pub fn apply_theme(context: &egui::Context, dark: bool, flat: bool) {
     let accent = if dark { C::from_rgb(10, 132, 255) } else { C::from_rgb(0, 122, 255) };
     v.panel_fill = ground;
     v.window_fill = card;
-    v.extreme_bg_color = card;
+    v.extreme_bg_color = ground;
     v.faint_bg_color = stripe;
     v.code_bg_color = control;
     v.override_text_color = Some(text);
@@ -376,6 +376,14 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if icon_button(ui, ph::COMMAND, "Opdrachten · F9").clicked() {
                         run = Some("cm_CommandBrowser".into());
+                    }
+                    let queued = self.queue.len();
+                    let tasks = if queued == 0 { "Taken en geschiedenis".to_string() } else { format!("Taken · {queued} in wachtrij") };
+                    if icon_button(ui, ph::LIST_CHECKS, &tasks).clicked() {
+                        self.tasks_open = true;
+                    }
+                    if queued > 0 {
+                        ui.label(egui::RichText::new(queued.to_string()).small().color(ui.visuals().hyperlink_color));
                     }
                 });
             });

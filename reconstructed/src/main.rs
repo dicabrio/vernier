@@ -1146,8 +1146,8 @@ impl App {
                                 text.append(key, 0.0, egui::TextFormat::simple(font, weak));
                             }
                             text.append(label, 6.0, egui::TextFormat::simple(egui::TextStyle::Button.resolve(ui.style()), ui.visuals().text_color()));
-                            let button = egui::Button::new(text).min_size(egui::vec2(width, 26.0));
-                            if ui.add_enabled(enabled, button).clicked() {
+                            let button = egui::Button::new(text).wrap_mode(egui::TextWrapMode::Truncate);
+                            if ui.add_enabled_ui(enabled, |ui| ui.add_sized([width, 26.0], button)).inner.on_hover_text(format!("{key} {label}")).clicked() {
                                 self.request(action, context);
                             }
                         }
@@ -1156,7 +1156,7 @@ impl App {
             });
         }
         self.tc_bottom(context);
-        egui::TopBottomPanel::bottom("status").show_separator_line(false).frame(egui::Frame::new().fill(context.style().visuals.panel_fill).inner_margin(egui::Margin::symmetric(10, 3))).show(context, |ui| {
+        if self.pending.is_some() || !self.status.is_empty() || self.has_browser() { egui::TopBottomPanel::bottom("status").show_separator_line(false).frame(egui::Frame::new().fill(context.style().visuals.panel_fill).inner_margin(egui::Margin::symmetric(10, 3))).show(context, |ui| {
             ui.horizontal(|ui| {
                 use egui_phosphor::regular as ph;
                 if self.pending.is_some() {
@@ -1169,14 +1169,12 @@ impl App {
                     ui.label(egui::RichText::new(&self.status).small());
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let tasks = if self.queue.is_empty() { "Taken".to_string() } else { format!("Taken · {} in wachtrij", self.queue.len()) };
-                    if ui.add(egui::Button::new(egui::RichText::new(format!("{} {tasks}", ph::LIST_CHECKS)).small()).frame(false)).on_hover_text("Taken en geschiedenis").clicked() { self.tasks_open = true; }
                     if self.has_browser() {
                         ui.weak(ph::INFO).on_hover_text("Twee onafhankelijke browsers · Ctrl+Tab wisselt paneel · Escape gaat terug/sluit de actieve browser.\nF5 gebruikt het actieve paneel: lokaal → extern uploaden, archief/extern → lokaal uitpakken/downloaden.\nArchief/extern → extern via F5: nieuwe doelmap, private (mogelijk ontsleutelde) momentopname en aparte uploadbevestiging. Naar archief: nieuwe kopie naast het buitenste doelarchief, instellingen uit de DOELbrowser. F6 niet ondersteund.");
                     }
                 });
             });
-        });
+        }); }
         let mut view = None;
         let mut remote_event = None;
         let mut archive_event = None;
