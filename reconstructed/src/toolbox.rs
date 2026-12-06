@@ -475,7 +475,7 @@ impl Toolbox {
                 self.archive_mode = 0;
             }
             ui.add_space(6.0);
-            form::note(ui, &format!("{}   →   {}   ·   {} geselecteerd", form::short_path(directory), form::short_path(other), sources.len()));
+            form::note(ui, &format!("Bron {}   ·   Doel {}   ·   {} geselecteerd", form::short_path(directory), form::short_path(other), sources.len()));
             let body = (ui.ctx().content_rect().height() * 0.62).max(220.0);
             egui::ScrollArea::vertical().id_salt("toolbox-body").max_height(body).auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
@@ -505,15 +505,15 @@ impl Toolbox {
                     form::section(ui, "Grootte en datum", |ui| {
                         form::row(ui, "Grootte (bytes)", |ui| {
                             let half = (ui.available_width() - 30.0) / 2.0;
-                            ui.add_sized([half, 22.0], form::field(ui, &mut self.min_size, "minimum"));
+                            ui.add_sized([half, 22.0], form::field(&mut self.min_size, "minimum"));
                             ui.label("–");
-                            ui.add_sized([half, 22.0], form::field(ui, &mut self.max_size, "maximum"));
+                            ui.add_sized([half, 22.0], form::field(&mut self.max_size, "maximum"));
                         });
                         form::row(ui, "Gewijzigd (UTC)", |ui| {
                             let half = (ui.available_width() - 30.0) / 2.0;
-                            ui.add_sized([half, 22.0], form::field(ui, &mut self.after, "vanaf JJJJ-MM-DD"));
+                            ui.add_sized([half, 22.0], form::field(&mut self.after, "vanaf JJJJ-MM-DD"));
                             ui.label("–");
-                            ui.add_sized([half, 22.0], form::field(ui, &mut self.before, "t/m JJJJ-MM-DD"));
+                            ui.add_sized([half, 22.0], form::field(&mut self.before, "t/m JJJJ-MM-DD"));
                         });
                     });
                     form::note(ui, "Recursief, maximaal 100.000 onderzochte items / 10.000 resultaten; symlinks niet gevolgd. Lege velden = geen grens.");
@@ -568,7 +568,7 @@ impl Toolbox {
                             form::row(ui, "", |ui| ui.checkbox(&mut self.zip_password_enabled, "ZIP-wachtwoord gebruiken"));
                             if self.zip_password_enabled {
                                 form::row(ui, "Wachtwoord", |ui| {
-                                    let mut field = egui::TextEdit::singleline(&mut *self.zip_password).password(true).char_limit(1024).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 4)).hint_text(egui::RichText::new("nieuwe ZIP: minimaal 12 tekens").color(ui.visuals().weak_text_color())).show(ui);
+                                    let mut field = egui::TextEdit::singleline(&mut *self.zip_password).password(true).char_limit(1024).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 4)).hint_text(form::hint("nieuwe ZIP: minimaal 12 tekens")).show(ui);
                                     // ponytail: no retained undo history for secrets; GUI/OS memory is not a secure enclave.
                                     field.state.clear_undoer();
                                     field.state.store(ui.ctx(), field.response.id);
@@ -605,7 +605,7 @@ impl Toolbox {
                             }
                         });
                         form::row(ui, "Opslaan als", |ui| {
-                            ui.add_sized([(ui.available_width() - 120.0).max(80.0), 22.0], form::field(ui, &mut self.profile_name, "naam voor deze verbinding"));
+                            ui.add_sized([(ui.available_width() - 120.0).max(80.0), 22.0], form::field(&mut self.profile_name, "naam voor deze verbinding"));
                             if ui.button("Profiel toevoegen").clicked() { self.error = self.save_profile().err().map(|e| e.to_string()).unwrap_or_default(); }
                         });
                         form::note(ui, "Zonder wachtwoorden; bewaard via Instellingen bewaren of bij normaal afsluiten.");

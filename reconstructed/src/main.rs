@@ -504,7 +504,7 @@ impl App {
             Action::Rename => {
                 if sources.len() != 1 {
                     self.status =
-                        "Gebruik Gereedschappen → Batch-hernoemen voor meerdere items.".into();
+                        "Gebruik Gereedschappen → Hernoemen voor meerdere items.".into();
                     return;
                 }
                 let name = source.file_name().unwrap().to_string_lossy().into_owned();

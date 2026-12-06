@@ -1990,7 +1990,7 @@ impl Panel {
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut self.location)
                         .desired_width((ui.available_width() - icons).max(60.0))
-                        .hint_text("Absoluut mappad"),
+                        .hint_text(crate::form::hint("Absoluut mappad")),
                 );
                 if std::mem::take(&mut self.focus_path) {
                     self.editing_path = true;

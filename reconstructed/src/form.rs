@@ -58,13 +58,18 @@ pub fn row<R>(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
 
 /// A labelled single-line text field filling the row; the hint shows while it is empty.
 pub fn text_row(ui: &mut Ui, label: &str, text: &mut String, hint: &str) -> egui::Response {
-    row(ui, label, |ui| { let f = field(ui, text, hint); ui.add(f) })
+    row(ui, label, |ui| ui.add(field(text, hint)))
 }
 
 /// The house text field: full width, a little inner padding.
-pub fn field<'t>(ui: &Ui, text: &'t mut String, hint: &str) -> egui::TextEdit<'t> {
-    let weak = ui.visuals().weak_text_color().gamma_multiply(0.8);
-    egui::TextEdit::singleline(text).hint_text(RichText::new(hint).color(weak)).desired_width(f32::INFINITY).margin(Margin::symmetric(8, 4))
+pub fn field<'t>(text: &'t mut String, hint: &str) -> egui::TextEdit<'t> {
+    egui::TextEdit::singleline(text).hint_text(self::hint(hint)).desired_width(f32::INFINITY).margin(Margin::symmetric(8, 4))
+}
+
+/// Placeholder text for a field. Explicit colour, because the theme's text override would
+/// otherwise paint hints like real input; mid-grey reads as a hint in dark and light mode.
+pub fn hint(text: &str) -> RichText {
+    RichText::new(text).color(Color32::from_rgb(128, 128, 134))
 }
 
 /// Secondary explanation: small, dim, wrapping.

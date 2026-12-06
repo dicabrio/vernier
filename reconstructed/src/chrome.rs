@@ -153,7 +153,7 @@ pub fn apply_theme(context: &egui::Context, dark: bool, flat: bool) {
     v.extreme_bg_color = if dark { C::from_rgb(40, 40, 44) } else { C::from_rgb(242, 242, 244) };
     v.faint_bg_color = stripe;
     v.code_bg_color = control;
-    // No override_text_color: it would also repaint hint and weak text; widget fg strokes carry `text`.
+    v.override_text_color = Some(text);
     v.hyperlink_color = if dark { C::from_rgb(74, 163, 255) } else { C::from_rgb(0, 110, 230) };
     // Marked files: red text, as in Total Commander.
     v.error_fg_color = if dark { C::from_rgb(255, 107, 94) } else { C::from_rgb(215, 0, 21) };
@@ -283,9 +283,9 @@ fn edit_list<T: Default>(ui: &mut egui::Ui, id: &str, items: &mut Vec<T>, mut ro
 }
 
 fn button_row(ui: &mut egui::Ui, b: &mut Button) {
-    ui.add(egui::TextEdit::singleline(&mut b.label).hint_text("Tekst").desired_width(120.0));
-    ui.add(egui::TextEdit::multiline(&mut b.command).hint_text("cm_… of programma (meerdere regels = reeks, CM_WAIT ms)").desired_rows(1).desired_width(200.0));
-    ui.add(egui::TextEdit::singleline(&mut b.params).hint_text("Parameters (%P %N %D %2)").desired_width(160.0));
+    ui.add(egui::TextEdit::singleline(&mut b.label).hint_text(form::hint("Tekst")).desired_width(120.0));
+    ui.add(egui::TextEdit::multiline(&mut b.command).hint_text(form::hint("cm_… of programma (meerdere regels = reeks, CM_WAIT ms)")).desired_rows(1).desired_width(200.0));
+    ui.add(egui::TextEdit::singleline(&mut b.params).hint_text(form::hint("Parameters (%P %N %D %2)")).desired_width(160.0));
 }
 
 impl App {
@@ -504,7 +504,7 @@ impl App {
                         .desired_width(f32::INFINITY)
                         .frame(false)
                         .font(egui::TextStyle::Monospace)
-                        .hint_text("Opdracht, cm_… of cd"),
+                        .hint_text(form::hint("Opdracht, cm_… of cd")),
                 )
                 .on_hover_text("Enter uitvoeren · ⇧Enter in Terminal · ↑/↓ geschiedenis");
                 if std::mem::take(&mut self.tc.focus_cmdline) {
@@ -1128,7 +1128,7 @@ impl App {
                             form::section(ui, "Kleuren per bestandstype", |ui| {
                                 ui.checkbox(&mut c.colors_on, "Kleuren per bestandstype gebruiken");
                                 edit_list(ui, "colors", &mut c.colors, |ui, r| {
-                                    ui.add(egui::TextEdit::singleline(&mut r.mask).hint_text("*.rs *.toml").desired_width(240.0));
+                                    ui.add(egui::TextEdit::singleline(&mut r.mask).hint_text(form::hint("*.rs *.toml")).desired_width(240.0));
                                     egui::color_picker::color_edit_button_srgb(ui, &mut r.color);
                                 });
                             });
@@ -1141,7 +1141,7 @@ impl App {
                         Page::Columns => {
                             form::section(ui, "Kolomsets", |ui| {
                                 edit_list(ui, "columns", &mut c.column_sets, |ui, s| {
-                                    ui.add(egui::TextEdit::singleline(&mut s.name).hint_text("Naam").desired_width(110.0));
+                                    ui.add(egui::TextEdit::singleline(&mut s.name).hint_text(form::hint("Naam")).desired_width(110.0));
                                     for column in config::Column::ALL {
                                         let mut on = s.columns.contains(&column);
                                         if ui.checkbox(&mut on, column.label()).changed() {
@@ -1160,7 +1160,7 @@ impl App {
                                 ui.checkbox(&mut c.auto_view_modes, "Automatisch wisselen op padmasker");
                                 let sets: Vec<String> = c.column_sets.iter().map(|s| s.name.clone()).collect();
                                 edit_list(ui, "viewmodes", &mut c.view_modes, |ui, m| {
-                                    ui.add(egui::TextEdit::singleline(&mut m.name).hint_text("Naam").desired_width(100.0));
+                                    ui.add(egui::TextEdit::singleline(&mut m.name).hint_text(form::hint("Naam")).desired_width(100.0));
                                     egui::ComboBox::from_id_salt("vm-cols").selected_text(sets.get(m.columns).cloned().unwrap_or_else(|| "(ongewijzigd)".into())).show_ui(ui, |ui| {
                                         ui.selectable_value(&mut m.columns, usize::MAX, "(ongewijzigd)");
                                         for (i, n) in sets.iter().enumerate() {
@@ -1169,7 +1169,7 @@ impl App {
                                     });
                                     ui.checkbox(&mut m.colors, "kleuren");
                                     ui.checkbox(&mut m.icons, "pictogrammen");
-                                    ui.add(egui::TextEdit::singleline(&mut m.auto_path).hint_text("padmasker, bv. */Foto*").desired_width(140.0));
+                                    ui.add(egui::TextEdit::singleline(&mut m.auto_path).hint_text(form::hint("padmasker, bv. */Foto*")).desired_width(140.0));
                                 });
                             });
                         }
@@ -1314,8 +1314,8 @@ impl App {
                             form::section(ui, "Eigen sneltoetsen", |ui| {
                                 form::note(ui, "Toetsnotatie: Ctrl+Shift+F5, Cmd+K, Alt+F1 … Eigen toetsen gaan voor de standaardtoetsen.");
                                 edit_list(ui, "hotkeys", &mut c.hotkeys, |ui, h| {
-                                    ui.add(egui::TextEdit::singleline(&mut h.key).hint_text("Ctrl+K").desired_width(110.0));
-                                    ui.add(egui::TextEdit::singleline(&mut h.command).hint_text("cm_…").desired_width(260.0));
+                                    ui.add(egui::TextEdit::singleline(&mut h.key).hint_text(form::hint("Ctrl+K")).desired_width(110.0));
+                                    ui.add(egui::TextEdit::singleline(&mut h.command).hint_text(form::hint("cm_…")).desired_width(260.0));
                                     if !h.key.is_empty() && commands::parse_key(&h.key).is_none() {
                                         ui.label(egui::RichText::new(egui_phosphor::regular::WARNING_CIRCLE).color(ui.visuals().error_fg_color)).on_hover_text("Onbekende toetsnotatie");
                                     }
@@ -1329,10 +1329,10 @@ impl App {
                             form::section(ui, "Koppelingen", |ui| {
                                 form::note(ui, "Masker → opdrachten (met %P). Leeg = standaard-app/interne viewer/editor.");
                                 edit_list(ui, "assoc", &mut c.associations, |ui, a| {
-                                    ui.add(egui::TextEdit::singleline(&mut a.mask).hint_text("*.md").desired_width(90.0));
-                                    ui.add(egui::TextEdit::singleline(&mut a.open).hint_text("Openen").desired_width(150.0));
-                                    ui.add(egui::TextEdit::singleline(&mut a.view).hint_text("Bekijken (F3)").desired_width(150.0));
-                                    ui.add(egui::TextEdit::singleline(&mut a.edit).hint_text("Bewerken (F4)").desired_width(150.0));
+                                    ui.add(egui::TextEdit::singleline(&mut a.mask).hint_text(form::hint("*.md")).desired_width(90.0));
+                                    ui.add(egui::TextEdit::singleline(&mut a.open).hint_text(form::hint("Openen")).desired_width(150.0));
+                                    ui.add(egui::TextEdit::singleline(&mut a.view).hint_text(form::hint("Bekijken (F3)")).desired_width(150.0));
+                                    ui.add(egui::TextEdit::singleline(&mut a.edit).hint_text(form::hint("Bewerken (F4)")).desired_width(150.0));
                                 });
                             });
                         }
@@ -1377,7 +1377,7 @@ impl App {
                 ui.label("Zoeken:");
                 ui.text_edit_singleline(&mut filter);
                 ui.label("Toets voor ‘Toewijzen’:");
-                ui.add(egui::TextEdit::singleline(&mut self.tc.browser_key).hint_text("Ctrl+K").desired_width(100.0));
+                ui.add(egui::TextEdit::singleline(&mut self.tc.browser_key).hint_text(form::hint("Ctrl+K")).desired_width(100.0));
             });
             let f = filter.to_lowercase();
             let rows: Vec<_> = commands::catalog().into_iter().filter(|(n, _, h)| n.to_lowercase().contains(&f) || h.to_lowercase().contains(&f)).collect();
