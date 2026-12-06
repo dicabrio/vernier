@@ -437,7 +437,8 @@ impl App {
         }
         let mut submit = None;
         let fill = context.style().visuals.panel_fill;
-        egui::TopBottomPanel::bottom("tc-cmdline").show_separator_line(false).frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(6, 2))).show(context, |ui| {
+        // Own id: sharing "tc-cmdline" with the text field made the whole panel area an I-beam.
+        egui::TopBottomPanel::bottom("tc-cmdline-panel").show_separator_line(false).frame(egui::Frame::new().fill(fill).inner_margin(egui::Margin::symmetric(6, 2))).show(context, |ui| {
             let v = ui.visuals();
             egui::Frame::new().fill(v.window_fill).stroke(v.widgets.noninteractive.bg_stroke).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(format!("{} ›", self.panels[self.active].directory.display())).monospace().color(ui.visuals().weak_text_color()));

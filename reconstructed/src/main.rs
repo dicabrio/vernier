@@ -2063,11 +2063,13 @@ mod tests {
         let ctx = egui::Context::default();
         let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 750.0)));
         let first = ctx.run(egui::RawInput { screen_rect: screen, ..Default::default() }, |ctx| app.draw(ctx));
-        let at = |label: &str| first.shapes.iter().find_map(|s| match &s.shape {
-            egui::epaint::Shape::Text(t) if t.galley.text().contains(label) => Some(t.pos + t.galley.size() * 0.5),
+        // Topmost match: the tab sits above the breadcrumb and the command-line prefix.
+        let at = |label: &str| first.shapes.iter().filter_map(|s| match &s.shape {
+            egui::epaint::Shape::Text(t) if t.galley.text() == label || (label.len() > 8 && t.galley.text().starts_with(label)) => Some(t.pos + t.galley.size() * 0.5),
             _ => None,
-        }).unwrap_or_else(|| panic!("{label} not drawn"));
-        for (label, cursor) in [("Gereedschappen", egui::CursorIcon::PointingHand), ("rij.txt", egui::CursorIcon::Default)] {
+        }).min_by(|a, b| a.y.total_cmp(&b.y)).unwrap_or_else(|| panic!("{label} not drawn"));
+        let tab = temp.path().file_name().unwrap().to_string_lossy().into_owned();
+        for (label, cursor) in [("Gereedschappen", egui::CursorIcon::PointingHand), (tab.as_str(), egui::CursorIcon::PointingHand), ("rij.txt", egui::CursorIcon::Default)] {
             let pos = at(label);
             let mut last = None;
             for _ in 0..2 {
