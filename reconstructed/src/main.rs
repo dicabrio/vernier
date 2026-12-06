@@ -1904,51 +1904,132 @@ impl App {
     }
 
     fn show_dialog(&mut self, context: &egui::Context) {
-        let mut job = None;
+        use egui_phosphor::regular as ph;
+        let mut confirm = false;
         let mut dismiss = false;
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let short = |path: &std::path::Path| match path.strip_prefix(&home) {
+            Ok(rest) if !home.as_os_str().is_empty() && rest.as_os_str().is_empty() => "~".to_string(),
+            Ok(rest) if !home.as_os_str().is_empty() => PathBuf::from("~").join(rest).display().to_string(),
+            _ => path.display().to_string(),
+        };
         if let Some(dialog) = &mut self.dialog {
-            egui::Window::new("Bestandsbewerking bevestigen").collapsible(false).resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(context, |ui| {
-                    match dialog {
-                        Dialog::Transfer { sources, destination, moving, conflict } => {
-                            ui.label(format!("{} geselecteerde items → {}", sources.len(), destination.display()));
-                            egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| { for source in sources.iter() { ui.label(source.display().to_string()); } });
-                            ui.label("Mappen worden recursief verwerkt. Bij Beide behouden krijgt het hele geselecteerde item zo nodig een nieuwe naam; anders worden doelmappen bij kopiëren samengevoegd.");
-                            for policy in [Conflict::Stop, Conflict::Skip, Conflict::Replace, Conflict::KeepBoth] {
-                                if !*moving || policy != Conflict::Replace { ui.radio_value(conflict, policy, policy.label()); }
-                            }
-                            if *moving { ui.colored_label(egui::Color32::YELLOW, "Tussen volumes: kopie + SHA-256-verificatie, daarna bron naar prullenmand. Binnen volume: atomisch verplaatsen. Nooit overschrijven."); }
-                            if *conflict == Conflict::Replace { ui.colored_label(egui::Color32::YELLOW, "Bestaande doelbestanden worden vervangen. Dit kan niet automatisch ongedaan worden gemaakt."); }
-                            if ui.button(if *moving { "Verplaatsen bevestigen" } else { "Kopiëren bevestigen" }).clicked() {
-                                job = Some(Job::Work(Work::Transfer { sources: sources.clone(), destination: destination.clone(), moving: *moving, conflict: *conflict }));
-                            }
+            let (icon, title) = match dialog {
+                Dialog::Transfer { moving: true, .. } => (ph::ARROW_RIGHT, "Verplaatsen"),
+                Dialog::Transfer { .. } => (ph::COPY, "Kopiëren"),
+                Dialog::Execute { .. } => (ph::CHECK_CIRCLE, "Opdracht bevestigen"),
+                Dialog::Rename { .. } => (ph::PENCIL_SIMPLE, "Hernoemen"),
+                Dialog::Mkdir { .. } => (ph::FOLDER_PLUS, "Nieuwe map"),
+            };
+            let style = context.style();
+            let v = style.visuals.clone();
+            let weak = v.weak_text_color();
+            egui::Window::new(title)
+                .id(egui::Id::new("confirm-dialog"))
+                .title_bar(false)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .frame(egui::Frame::window(&style).inner_margin(egui::Margin::same(18)).corner_radius(12))
+                .show(context, |ui| {
+                    ui.set_width(440.0);
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(icon).size(22.0).color(v.hyperlink_color));
+                        ui.label(egui::RichText::new(title).size(16.0).strong());
+                    });
+                    ui.add_space(8.0);
+                    let mut ready = true;
+                    let mut danger = false;
+                    let mut submit = false;
+                    // A text field gets focus on open; Enter in it confirms.
+                    let mut field = |ui: &mut egui::Ui, label: &str, text: &mut String| {
+                        ui.label(label);
+                        let response = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(8, 5)));
+                        let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        // Refocus only while nothing has focus; never right after Enter gave it up.
+                        if !enter && ui.memory(|m| m.focused().is_none()) {
+                            response.request_focus();
                         }
-                        Dialog::Execute { work, summary } => {
-                            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| { ui.label(summary.as_str()); });
-                            ui.colored_label(egui::Color32::YELLOW, "Controleer deze opdracht. Voltooide items worden bij annuleren niet teruggedraaid.");
-                            if ui.button("Bevestigen en uitvoeren").clicked() { job = Some(Job::Work(work.clone())); }
+                        submit |= enter;
+                    };
+                    let primary = match dialog {
+                        Dialog::Transfer { sources, destination, moving, conflict } => {
+                            let count = if sources.len() == 1 { sources[0].file_name().map_or_else(|| "1 item".into(), |n| format!("“{}”", n.to_string_lossy())) } else { format!("{} items", sources.len()) };
+                            ui.label(format!("{count} naar"));
+                            ui.label(egui::RichText::new(short(destination)).monospace().color(weak));
+                            if sources.len() > 1 {
+                                egui::CollapsingHeader::new(egui::RichText::new("Items tonen").small()).show(ui, |ui| {
+                                    egui::ScrollArea::vertical().max_height(140.0).show(ui, |ui| {
+                                        for source in sources.iter() {
+                                            ui.label(egui::RichText::new(short(source)).small().color(weak));
+                                        }
+                                    });
+                                });
+                            }
+                            ui.add_space(6.0);
+                            ui.label("Als een naam al bestaat:");
+                            for policy in [Conflict::Stop, Conflict::Skip, Conflict::Replace, Conflict::KeepBoth] {
+                                if !*moving || policy != Conflict::Replace {
+                                    ui.radio_value(conflict, policy, policy.label());
+                                }
+                            }
+                            ui.label(egui::RichText::new("Mappen worden recursief verwerkt; bij kopiëren worden bestaande doelmappen samengevoegd, behalve bij Beide behouden.").small().color(weak));
+                            if *moving {
+                                ui.label(egui::RichText::new("Tussen volumes: kopie + SHA-256-verificatie, daarna bron naar prullenmand. Binnen volume: atomisch verplaatsen. Nooit overschrijven.").small().color(weak));
+                            }
+                            if *conflict == Conflict::Replace {
+                                danger = true;
+                                ui.label(egui::RichText::new("Bestaande doelbestanden worden vervangen. Dit kan niet automatisch ongedaan worden gemaakt.").small().color(v.error_fg_color));
+                            }
+                            if *moving { "Verplaatsen" } else { "Kopiëren" }
+                        }
+                        Dialog::Execute { summary, .. } => {
+                            egui::Frame::new().fill(v.extreme_bg_color).corner_radius(6).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                                egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.label(egui::RichText::new(summary.as_str()).small());
+                                });
+                            });
+                            ui.label(egui::RichText::new("Voltooide items worden bij annuleren niet teruggedraaid.").small().color(v.warn_fg_color));
+                            "Uitvoeren"
                         }
                         Dialog::Rename { source, name } => {
-                            ui.label(format!("Bestand: {}", source.display()));
-                            ui.label("Nieuwe naam:"); ui.text_edit_singleline(name);
-                            ui.small("Een bestaande naam wordt nooit overschreven.");
-                            if ui.button("Hernoemen").clicked() { job = Some(Job::Rename(source.clone(), name.clone())); }
+                            ui.label(egui::RichText::new(source.parent().map(&short).unwrap_or_default()).monospace().color(weak));
+                            field(ui, "Nieuwe naam", name);
+                            ui.label(egui::RichText::new("Een bestaande naam wordt nooit overschreven.").small().color(weak));
+                            ready = !name.trim().is_empty() && source.file_name().is_none_or(|n| n.to_string_lossy() != name.as_str());
+                            "Hernoemen"
                         }
                         Dialog::Mkdir { directory, name } => {
-                            ui.label(format!("In: {}", directory.display()));
-                            ui.label("Mapnaam:"); ui.text_edit_singleline(name);
-                            ui.small("Eén mapnaam, geen pad. Een bestaande map blijft ongemoeid.");
-                            if ui.button("Map aanmaken").clicked() { job = Some(Job::Mkdir(directory.clone(), name.clone())); }
+                            ui.label(egui::RichText::new(format!("in {}", short(directory))).color(weak));
+                            field(ui, "Naam", name);
+                            ui.label(egui::RichText::new("Eén mapnaam, geen pad. Een bestaande map blijft ongemoeid.").small().color(weak));
+                            ready = !name.trim().is_empty();
+                            "Aanmaken"
                         }
-                    }
-                    if ui.button("Annuleren").clicked() { dismiss = true; }
+                    };
+                    ui.add_space(12.0);
+                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 28.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let fill = if danger { v.error_fg_color } else { v.selection.stroke.color };
+                        let button = egui::Button::new(egui::RichText::new(primary).color(egui::Color32::WHITE)).fill(fill).min_size(egui::vec2(100.0, 28.0));
+                        confirm = ui.add_enabled(ready, button).clicked() || (submit && ready);
+                        dismiss = ui.add(egui::Button::new("Annuleren").min_size(egui::vec2(100.0, 28.0))).clicked();
+                    });
+                    dismiss |= ui.input(|i| i.key_pressed(egui::Key::Escape));
                 });
         }
+        let job = match (&self.dialog, confirm) {
+            (Some(Dialog::Transfer { sources, destination, moving, conflict }), true) => Some(Job::Work(Work::Transfer { sources: sources.clone(), destination: destination.clone(), moving: *moving, conflict: *conflict })),
+            (Some(Dialog::Execute { work, .. }), true) => Some(Job::Work(work.clone())),
+            (Some(Dialog::Rename { source, name }), true) => Some(Job::Rename(source.clone(), name.clone())),
+            (Some(Dialog::Mkdir { directory, name }), true) => Some(Job::Mkdir(directory.clone(), name.clone())),
+            _ => None,
+        };
         if let Some(job) = job {
             self.dialog = None;
             self.start(job, context.clone());
-        }
-        if dismiss {
+        } else if dismiss {
             self.dialog = None;
         }
     }
@@ -2054,6 +2135,32 @@ fn app_icon() -> egui::IconData {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn new_folder_dialog_types_confirms_with_enter_and_cancels_with_escape() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut app = ready_app(temp.path().into());
+        let ctx = egui::Context::default();
+        let frame = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 750.0))), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| app.draw(ctx));
+        };
+        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        // Escape closes without creating anything.
+        app.dialog = Some(Dialog::Mkdir { directory: temp.path().into(), name: String::new() });
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![egui::Event::Text("weg".into()), key(egui::Key::Escape)]);
+        assert!(app.dialog.is_none() && app.pending.is_none());
+        // Typing goes into the focused field; Enter confirms.
+        app.dialog = Some(Dialog::Mkdir { directory: temp.path().into(), name: String::new() });
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![egui::Event::Text("nieuw".into())]);
+        frame(&mut app, vec![key(egui::Key::Enter)]);
+        assert!(app.dialog.is_none());
+        wait(&mut app).unwrap();
+        assert!(temp.path().join("nieuw").is_dir());
+        assert!(!temp.path().join("weg").exists());
+    }
 
     #[test]
     fn buttons_show_a_pointing_hand_and_file_rows_keep_the_arrow() {
