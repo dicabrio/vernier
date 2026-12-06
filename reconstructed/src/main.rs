@@ -1245,6 +1245,14 @@ impl App {
         self.show_tools(context, None, None);
         self.show_tasks(context);
         self.tc_windows(context);
+        // Pointing hand over buttons, menus, checkboxes and column headers (click-only widgets);
+        // file rows (click + drag), text fields and scrollbars keep their own cursor.
+        if context.output(|o| o.cursor_icon) == egui::CursorIcon::Default {
+            let hovered: Vec<egui::Id> = context.interaction_snapshot(|s| s.hovered.iter().copied().collect());
+            if hovered.into_iter().filter_map(|id| context.read_response(id)).any(|r| r.enabled() && r.sense.senses_click() && !r.sense.senses_drag()) {
+                context.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+        }
         let event = self
             .editor
             .as_mut()
@@ -2046,6 +2054,29 @@ fn app_icon() -> egui::IconData {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn buttons_show_a_pointing_hand_and_file_rows_keep_the_arrow() {
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("rij.txt"), "x").unwrap();
+        let mut app = ready_app(temp.path().into());
+        let ctx = egui::Context::default();
+        let screen = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 750.0)));
+        let first = ctx.run(egui::RawInput { screen_rect: screen, ..Default::default() }, |ctx| app.draw(ctx));
+        let at = |label: &str| first.shapes.iter().find_map(|s| match &s.shape {
+            egui::epaint::Shape::Text(t) if t.galley.text().contains(label) => Some(t.pos + t.galley.size() * 0.5),
+            _ => None,
+        }).unwrap_or_else(|| panic!("{label} not drawn"));
+        for (label, cursor) in [("Gereedschappen", egui::CursorIcon::PointingHand), ("rij.txt", egui::CursorIcon::Default)] {
+            let pos = at(label);
+            let mut last = None;
+            for _ in 0..2 {
+                let input = egui::RawInput { screen_rect: screen, events: vec![egui::Event::PointerMoved(pos)], ..Default::default() };
+                last = Some(ctx.run(input, |ctx| app.draw(ctx)).platform_output.cursor_icon);
+            }
+            assert_eq!(last, Some(cursor), "{label}");
+        }
+    }
 
     fn ready_app(path: PathBuf) -> App {
         let mut app = App::new(path, false);
