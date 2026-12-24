@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" href="icon.png">
   <meta property="og:title" content="Vernier — tweepaneels-bestandsbeheerder voor macOS">
   <meta property="og:description" content="Twee panelen. Alles op het toetsenbord.">
-  <meta property="og:image" content="https://vernier.dicabrio.com/icon.png">
+  <meta property="og:image" content="https://vernier.dicabrio.com/img/main-dark.png">
   <meta name="color-scheme" content="light dark">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://api.github.com; img-src 'self' data:; style-src 'self'; script-src 'self'">
   <link rel="stylesheet" href="style.css">
@@ -36,24 +36,11 @@
         <p class="meta" id="release">Apple Silicon · macOS 12 of nieuwer</p>
       </div>
 
-      <figure class="demo-wrap">
-        <div class="demo" id="demo" tabindex="0" role="application" aria-label="Probeer Vernier: Tab wisselt paneel, pijltjes verplaatsen, Spatie markeert, F5 kopieert, F8 verwijdert. Esc om verder te gaan.">
-          <div class="titlebar"><span></span><span></span><span></span><b>Vernier</b></div>
-          <div class="panes">
-            <div class="pane" data-side="0"><div class="path">~/Documenten</div><ul></ul></div>
-            <div class="pane" data-side="1"><div class="path">~/Backup</div><ul></ul></div>
-          </div>
-          <p class="status" id="status" aria-live="polite">Klik hier en probeer het: Tab, ↑ ↓, Spatie, F5, F8</p>
-          <div class="fkeys" aria-label="Toetsen">
-            <button type="button" data-key="Tab"><kbd>Tab</kbd>Paneel</button>
-            <button type="button" data-key=" "><kbd>Spatie</kbd>Markeren</button>
-            <button type="button" data-key="F5"><kbd>F5</kbd>Kopiëren</button>
-            <button type="button" data-key="F6"><kbd>F6</kbd>Verplaatsen</button>
-            <button type="button" data-key="F7"><kbd>F7</kbd>Nieuwe map</button>
-            <button type="button" data-key="F8"><kbd>F8</kbd>Prullenmand</button>
-          </div>
-        </div>
-        <figcaption>Een nagebouwd voorbeeld in je browser. Er gebeurt niets met je eigen bestanden.</figcaption>
+      <figure class="shot hero-shot">
+        <picture>
+          <source srcset="img/main-dark.png" media="(prefers-color-scheme: dark)">
+          <img src="img/main-light.png" width="1600" height="1042" alt="Het hoofdvenster van Vernier: links de map Documenten met twee gemarkeerde bestanden, rechts de map Downloads, onderaan de opdrachtregel en de F-toetsbalk.">
+        </picture>
       </figure>
     </section>
 
@@ -69,6 +56,17 @@
         <div><dt>Bekijken en bewerken</dt><dd>F3 toont tekst, hex en afbeeldingen. F4 opent een eenvoudige UTF-8-editor.</dd></div>
         <div><dt>Bekende opdrachten</dt><dd>De opdrachten van Total Commander (cm_…) werken in de opdrachtregel, op knoppen en als eigen sneltoets.</dd></div>
       </dl>
+    </section>
+
+    <section class="gallery" aria-label="Meer schermen">
+      <figure class="shot">
+        <img src="img/tools-dark.png" width="1400" height="1197" loading="lazy" alt="Gereedschappen, tabblad Zoeken: patroon *.pdf met wildcards, filters op inhoud, grootte en datum, en een blauwe knop Zoeken.">
+        <figcaption>Gereedschappen: zoeken, vergelijken, hernoemen, archieven en netwerk in één venster.</figcaption>
+      </figure>
+      <figure class="shot">
+        <img src="img/config-dark.png" width="1400" height="948" loading="lazy" alt="Configuratie, pagina Kleuren: kleuren per bestandstype voor archieven, afbeeldingen en programma's, met een zijbalk vol instellingspagina's.">
+        <figcaption>Configuratie: kleuren, kolommen, knoppenbalken, sneltoetsen en meer.</figcaption>
+      </figure>
     </section>
 
     <section class="install" id="installeren">
