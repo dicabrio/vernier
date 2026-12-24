@@ -1,10 +1,5 @@
-reconstructed/target/
-reconstructed/dist/
+/target/
+/dist/
 *.tar.gz
 .DS_Store
 .claude/
-
-# Total Commander-referentiebestanden: lokaal, niet in git
-/original/
-/target/
-/extracted/

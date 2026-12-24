@@ -544,7 +544,7 @@ Selecties, wachtwoorden en netwerkcredentials worden niet opgeslagen. Een onlees
 
 ## Bouwen en testen
 
-Uitvoeren in `reconstructed/`:
+Uitvoeren in de hoofdmap:
 
 ```sh
 export PATH="$HOME/.cargo/bin:$PATH"
