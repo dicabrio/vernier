@@ -1,0 +1,137 @@
+/* Vernier site: the platform's own type (SF), the app's blue, and the F-key bar as the motif. */
+:root {
+  --ground: #eceef1;
+  --surface: #ffffff;
+  --line: #d5d9df;
+  --ink: #1c1f24;
+  --muted: #5d6470;
+  --accent: #0a7cff;
+  --row: #f5f6f8;
+  --select: #d6e7ff;
+  --mark: #c2410c;
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #16181c;
+    --surface: #202328;
+    --line: #343840;
+    --ink: #eceef1;
+    --muted: #9aa1ad;
+    --accent: #3d97ff;
+    --row: #25292f;
+    --select: #1d3a63;
+    --mark: #fb923c;
+  }
+}
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 17px/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+
+.top, main, footer { width: min(1120px, 100% - 48px); margin-inline: auto; }
+
+.top { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 650; font-size: 18px; color: var(--ink); text-decoration: none; }
+.brand img { border-radius: 7px; }
+.top nav { display: flex; gap: 24px; }
+.top nav a { color: var(--muted); text-decoration: none; font-size: 15px; }
+.top nav a:hover { color: var(--ink); }
+
+/* Hero: pitch left, the playable demo right. */
+.hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 56px; align-items: center; padding: 56px 0 88px; }
+h1 { font: 700 clamp(40px, 5.2vw, 64px)/1.04 var(--display); letter-spacing: -0.025em; margin: 0 0 22px; }
+.lede { font-size: 19px; color: var(--muted); max-width: 34ch; margin: 0 0 30px; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; }
+.button {
+  display: inline-flex; align-items: center; min-height: 46px; padding: 0 22px;
+  border-radius: 10px; border: 1px solid var(--line); background: var(--surface);
+  color: var(--ink); font-weight: 600; font-size: 16px; text-decoration: none;
+}
+.button:hover { border-color: var(--muted); }
+.button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.button.primary:hover { filter: brightness(1.08); }
+.meta { margin: 14px 0 0; font-size: 14px; color: var(--muted); }
+
+.demo-wrap { margin: 0; }
+.demo-wrap figcaption { margin-top: 12px; font-size: 13px; color: var(--muted); }
+.demo {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 30px 60px -30px rgb(20 30 50 / 0.35); overflow: hidden; font-size: 14px;
+}
+.demo:focus-visible { outline-offset: 4px; border-radius: 14px; }
+.titlebar { display: flex; align-items: center; gap: 7px; padding: 11px 14px; border-bottom: 1px solid var(--line); }
+.titlebar span { width: 12px; height: 12px; border-radius: 50%; background: var(--line); }
+.titlebar b { margin-left: 10px; font-weight: 600; font-size: 13px; color: var(--muted); }
+.panes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 12px; }
+.pane { border: 1.5px solid var(--line); border-radius: 9px; min-height: 248px; overflow: hidden; }
+.demo:focus .pane.active, .demo.touched .pane.active { border-color: var(--accent); }
+.path { padding: 8px 12px; font: 12.5px var(--mono); color: var(--muted); border-bottom: 1px solid var(--line); }
+.pane ul { list-style: none; margin: 0; padding: 4px; }
+.pane li { display: flex; justify-content: space-between; gap: 12px; padding: 5px 8px; border-radius: 5px; white-space: nowrap; }
+.pane li:nth-child(even) { background: var(--row); }
+.pane li .size { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pane li.dir .name::before { content: "▸ "; color: var(--accent); }
+.pane.active li.cursor { background: var(--select); }
+.pane li.marked .name { color: var(--mark); font-weight: 600; }
+.pane li.fresh { animation: fresh 900ms ease-out; }
+@keyframes fresh { from { background: var(--select); } }
+@media (prefers-reduced-motion: reduce) { .pane li.fresh { animation: none; } }
+.status { margin: 0; padding: 8px 14px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); min-height: 37px; }
+
+/* The F-key bar, as in the app. */
+.fkeys { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; padding: 0 12px 12px; }
+.fkeys button {
+  display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 0 6px;
+  border: 0; border-radius: 7px; background: var(--row); color: var(--ink); font: 500 13px var(--sans); cursor: pointer;
+}
+.fkeys button:hover { background: var(--select); }
+.fkeys button.pressed { background: var(--accent); color: #fff; }
+.fkeys kbd { font: 11px var(--mono); color: var(--muted); }
+.fkeys button.pressed kbd { color: #fff; }
+
+/* Features: a definition list in two columns, no cards. */
+h2 { font: 700 32px/1.15 var(--display); letter-spacing: -0.015em; margin: 0 0 32px; }
+.features, .install { padding: 72px 0; border-top: 1px solid var(--line); }
+.features dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 34px 56px; margin: 0; }
+.features dt { font-weight: 650; margin-bottom: 6px; }
+.features dd { margin: 0; color: var(--muted); max-width: 52ch; }
+
+.install ol { margin: 0; padding-left: 1.3em; max-width: 62ch; }
+.install li { margin-bottom: 12px; padding-left: 6px; }
+.install li::marker { font-weight: 700; color: var(--accent); }
+code { font: 0.9em var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; }
+.note { color: var(--muted); max-width: 62ch; margin: 24px 0 0; font-size: 15px; }
+
+footer { padding: 40px 0 56px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+footer p { margin: 0 0 6px; max-width: 70ch; }
+
+@media (max-width: 900px) {
+  .hero { grid-template-columns: 1fr; gap: 40px; padding-top: 24px; }
+  .features dl { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .top nav a:not(:last-child) { display: none; }
+  .fkeys { grid-template-columns: repeat(3, 1fr); }
+  .pane li .size { display: none; }
+  body { font-size: 16px; }
+}
+
+/* Let the demo shrink on narrow screens instead of widening the page. */
+.pane, .fkeys button { min-width: 0; }
+.pane li .name { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 560px) {
+  .demo { font-size: 13px; }
+  .fkeys button { flex-direction: column; gap: 0; padding: 4px 2px; }
+}

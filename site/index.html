@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vernier — tweepaneels-bestandsbeheerder voor macOS</title>
+  <meta name="description" content="Vernier is een snelle tweepaneels-bestandsbeheerder voor macOS, volledig met het toetsenbord te bedienen. Geïnspireerd op Total Commander.">
+  <link rel="icon" href="/icon.png" type="image/png">
+  <link rel="apple-touch-icon" href="/icon.png">
+  <meta property="og:title" content="Vernier — tweepaneels-bestandsbeheerder voor macOS">
+  <meta property="og:description" content="Twee panelen. Alles op het toetsenbord.">
+  <meta property="og:image" content="https://vernier.dicabrio.com/icon.png">
+  <meta name="color-scheme" content="light dark">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><img src="/icon.png" alt="" width="28" height="28">Vernier</a>
+    <nav aria-label="Hoofdmenu">
+      <a href="#functies">Functies</a>
+      <a href="#installeren">Installeren</a>
+      <a href="https://github.com/dicabrio/vernier">GitHub</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="pitch">
+        <h1>Twee panelen.<br>Alles op het toetsenbord.</h1>
+        <p class="lede">Vernier is een bestandsbeheerder voor macOS in de geest van Total Commander: links de bron, rechts het doel, en elke handeling onder één toets.</p>
+        <div class="cta">
+          <a class="button primary" id="download" href="https://github.com/dicabrio/vernier/releases/latest">Download voor macOS</a>
+          <a class="button" href="https://github.com/dicabrio/vernier">Broncode</a>
+        </div>
+        <p class="meta" id="release">Apple Silicon · macOS 12 of nieuwer</p>
+      </div>
+
+      <figure class="demo-wrap">
+        <div class="demo" id="demo" tabindex="0" role="application" aria-label="Probeer Vernier: Tab wisselt paneel, pijltjes verplaatsen, Spatie markeert, F5 kopieert, F8 verwijdert. Esc om verder te gaan.">
+          <div class="titlebar"><span></span><span></span><span></span><b>Vernier</b></div>
+          <div class="panes">
+            <div class="pane" data-side="0"><div class="path">~/Documenten</div><ul></ul></div>
+            <div class="pane" data-side="1"><div class="path">~/Backup</div><ul></ul></div>
+          </div>
+          <p class="status" id="status" aria-live="polite">Klik hier en probeer het: Tab, ↑ ↓, Spatie, F5, F8</p>
+          <div class="fkeys" aria-label="Toetsen">
+            <button type="button" data-key="Tab"><kbd>Tab</kbd>Paneel</button>
+            <button type="button" data-key=" "><kbd>Spatie</kbd>Markeren</button>
+            <button type="button" data-key="F5"><kbd>F5</kbd>Kopiëren</button>
+            <button type="button" data-key="F6"><kbd>F6</kbd>Verplaatsen</button>
+            <button type="button" data-key="F7"><kbd>F7</kbd>Nieuwe map</button>
+            <button type="button" data-key="F8"><kbd>F8</kbd>Prullenmand</button>
+          </div>
+        </div>
+        <figcaption>Een nagebouwd voorbeeld in je browser. Er gebeurt niets met je eigen bestanden.</figcaption>
+      </figure>
+    </section>
+
+    <section class="features" id="functies">
+      <h2>Wat Vernier doet</h2>
+      <dl>
+        <div><dt>Kopiëren en verplaatsen</dt><dd>Met wachtrij, voortgang en annuleren. Bij een conflict kies je zelf: overslaan, vervangen of beide behouden. Metadata, rechten en resource forks gaan mee.</dd></div>
+        <div><dt>Veilig verwijderen</dt><dd>F8 gaat naar de macOS-prullenmand. Elke bewerking die iets verandert vraagt eerst bevestiging.</dd></div>
+        <div><dt>Archieven als mappen</dt><dd>Blader door ZIP, 7z, TAR en RAR alsof het gewone mappen zijn. ZIP met AES-256-wachtwoord maken en openen.</dd></div>
+        <div><dt>Op afstand</dt><dd>SFTP en FTPS naast je lokale bestanden, met profielen zonder opgeslagen wachtwoorden.</dd></div>
+        <div><dt>Zoeken, vergelijken, synchroniseren</dt><dd>Zoek op naam, inhoud, grootte en datum. Vergelijk twee mappen op inhoud en synchroniseer met een plan dat je eerst ziet.</dd></div>
+        <div><dt>Hernoemen in bulk</dt><dd>Vervangen met reguliere expressies, nummeren en een voorbeeld van elke nieuwe naam voordat er iets verandert.</dd></div>
+        <div><dt>Bekijken en bewerken</dt><dd>F3 toont tekst, hex en afbeeldingen. F4 opent een eenvoudige UTF-8-editor.</dd></div>
+        <div><dt>Bekende opdrachten</dt><dd>De opdrachten van Total Commander (cm_…) werken in de opdrachtregel, op knoppen en als eigen sneltoets.</dd></div>
+      </dl>
+    </section>
+
+    <section class="install" id="installeren">
+      <h2>Installeren</h2>
+      <ol>
+        <li>Download <code>Vernier.zip</code> en pak het uit.</li>
+        <li>Sleep <b>Vernier</b> naar de map Programma's.</li>
+        <li>Open de app de eerste keer met de rechtermuisknop → <b>Open</b>. Vernier is nog niet door Apple genotariseerd, dus macOS vraagt eenmalig of je hem vertrouwt.</li>
+      </ol>
+      <p class="note">macOS kan vragen om toegang tot mappen zoals Documenten of Downloads. Vernier omzeilt die beveiliging niet; je geeft zelf toestemming.</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>Vernier is een zelfstandige app, geïnspireerd op Total Commander. Het is geen port en niet verbonden aan Ghisler Software.</p>
+    <p><a href="https://github.com/dicabrio/vernier">github.com/dicabrio/vernier</a></p>
+  </footer>
+
+  <script src="/main.js" defer></script>
+</body>
+</html>
