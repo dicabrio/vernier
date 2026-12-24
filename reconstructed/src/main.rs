@@ -1369,50 +1369,72 @@ impl App {
             return;
         }
         let mut open = self.tasks_open;
-        egui::Window::new("Taken en geschiedenis").open(&mut open).default_size([850.0, 500.0]).vscroll(true).show(context, |ui| {
-            ui.label("Maximaal 32 kopieer/verplaatstaken. Bron en doel worden bij uitvoering opnieuw gelezen; de bevestigde conflictkeuze geldt dan. Na een fout pauzeert de wachtrij.");
-            let old = self.remember_queue;
-            if ui.add_enabled(self.pending.is_none() && self.settings_path.is_some(), egui::Checkbox::new(&mut self.remember_queue, "Wachtrij op schijf bewaren (opt-in)")).changed() && !self.persist() {
-                self.remember_queue = old; self.queue_paused = true;
-            }
-            ui.small("Bewaren bevat lokale paden/conflictkeuzes, geen inhoud of netwerk-/ZIP-wachtwoorden. Max. 1 MiB instellingen. Herstelde taken starten nooit automatisch; onderbroken werk wordt niet herhaald.");
+        form::window(context, "Taken en geschiedenis").id(egui::Id::new("tasks")).open(&mut open).default_size([760.0, 500.0]).vscroll(true).show(context, |ui| {
+            form::note(ui, "Maximaal 32 kopieer/verplaatstaken. Bron en doel worden bij uitvoering opnieuw gelezen; de bevestigde conflictkeuze geldt dan. Na een fout pauzeert de wachtrij.");
             if let Some(transfer) = &self.interrupted_transfer {
-                ui.colored_label(egui::Color32::YELLOW, format!("Vorige sessie onderbroken: {} · {} bronnen. Uitkomst onzeker; controleer bron en doel.", if transfer.moving { "verplaatsen" } else { "kopiëren" }, transfer.sources.len()));
+                ui.add_space(4.0);
+                form::callout(ui, &format!("Vorige sessie onderbroken: {} · {} bronnen. Uitkomst onzeker; controleer bron en doel.", if transfer.moving { "verplaatsen" } else { "kopiëren" }, transfer.sources.len()));
                 ui.push_id("interrupted", |ui| Self::transfer_details(ui, &transfer.sources, &transfer.destination, transfer.conflict));
-                if ui.button("Oude overdracht gecontroleerd; melding afhandelen (geen bestanden wijzigen)").clicked() {
+                if form::secondary(ui, "Oude overdracht gecontroleerd; melding afhandelen (geen bestanden wijzigen)").clicked() {
                     let old = self.interrupted_transfer.take();
                     if !self.save_queue() { self.interrupted_transfer = old; }
                     self.queue_reviewed = false;
                 }
             }
-            if self.queue_review_required {
-                ui.checkbox(&mut self.queue_reviewed, "Ik heb alle onderstaande bronnen, doelen en conflictkeuzes gecontroleerd; uitvoering gebruikt de huidige inhoud");
-                if ui.add_enabled(self.queue_reviewed && self.interrupted_transfer.is_none() && self.pending.is_none(), egui::Button::new("Gecontroleerde wachtrij hervatten")).clicked() { self.resume_reviewed_queue(); }
-            }
-            ui.add_enabled(!self.queue_review_required, egui::Checkbox::new(&mut self.queue_paused, "Wachtrij pauzeren (lopende taak gaat door)"));
-            if ui.button("Alle nog niet gestarte taken annuleren").clicked() {
-                let old = std::mem::take(&mut self.queue);
-                if !self.save_queue() { self.queue = old; }
-                self.queue_reviewed = false;
-            }
-            if let Some((label, start)) = &self.active_task { ui.label(format!("Lopend ({} s): {}", start.elapsed().as_secs(), clipped(label, 500))); }
-            let mut remove = None;
-            for (index, queued) in self.queue.iter().enumerate() {
-                ui.push_id(queued.id, |ui| {
-                    ui.horizontal(|ui| { ui.label(format!("{}: {}", index + 1, clipped(&queued.job.label(), 500))); if ui.button("Verwijderen").clicked() { remove = Some(index); } });
-                    if let Job::Work(Work::Transfer { sources, destination, conflict, .. }) = &queued.job {
-                        ui.collapsing("Bronnen, doel en conflictkeuze", |ui| Self::transfer_details(ui, sources, destination, *conflict));
+            form::section(ui, "Wachtrij", |ui| {
+                if let Some((label, start)) = &self.active_task {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(format!("Lopend ({} s): {}", start.elapsed().as_secs(), clipped(label, 500)));
+                    });
+                }
+                if self.queue.is_empty() && self.active_task.is_none() {
+                    form::note(ui, "Geen taken in de wachtrij.");
+                }
+                let mut remove = None;
+                for (index, queued) in self.queue.iter().enumerate() {
+                    ui.push_id(queued.id, |ui| {
+                        ui.horizontal(|ui| {
+                            if chrome::icon_button(ui, egui_phosphor::regular::TRASH, "Verwijderen").clicked() { remove = Some(index); }
+                            ui.label(format!("{}. {}", index + 1, clipped(&queued.job.label(), 500)));
+                        });
+                        if let Job::Work(Work::Transfer { sources, destination, conflict, .. }) = &queued.job {
+                            ui.collapsing("Bronnen, doel en conflictkeuze", |ui| Self::transfer_details(ui, sources, destination, *conflict));
+                        }
+                    });
+                }
+                if let Some(index) = remove { let old = self.queue.remove(index).unwrap(); if !self.save_queue() { self.queue.insert(index, old); } self.queue_reviewed = false; }
+                if self.queue_review_required {
+                    ui.checkbox(&mut self.queue_reviewed, "Ik heb alle bronnen, doelen en conflictkeuzes hierboven gecontroleerd; uitvoering gebruikt de huidige inhoud");
+                    if form::primary(ui, "Gecontroleerde wachtrij hervatten", self.queue_reviewed && self.interrupted_transfer.is_none() && self.pending.is_none(), false).clicked() { self.resume_reviewed_queue(); }
+                }
+                ui.add_enabled(!self.queue_review_required, egui::Checkbox::new(&mut self.queue_paused, "Wachtrij pauzeren (lopende taak gaat door)"));
+                ui.horizontal(|ui| {
+                    if form::secondary(ui, "Niet-gestarte taken annuleren").on_hover_text("Alle nog niet gestarte taken annuleren").clicked() {
+                        let old = std::mem::take(&mut self.queue);
+                        if !self.save_queue() { self.queue = old; }
+                        self.queue_reviewed = false;
+                    }
+                    if form::secondary(ui, "Opslag opnieuw proberen").clicked() { self.persist(); }
+                });
+            });
+            form::section(ui, "Bewaren", |ui| {
+                let old = self.remember_queue;
+                if ui.add_enabled(self.pending.is_none() && self.settings_path.is_some(), egui::Checkbox::new(&mut self.remember_queue, "Wachtrij op schijf bewaren (opt-in)")).changed() && !self.persist() {
+                    self.remember_queue = old; self.queue_paused = true;
+                }
+                form::note(ui, "Bewaren bevat lokale paden/conflictkeuzes, geen inhoud of netwerk-/ZIP-wachtwoorden. Max. 1 MiB instellingen. Herstelde taken starten nooit automatisch; onderbroken werk wordt niet herhaald.");
+            });
+            form::section(ui, "Geschiedenis", |ui| {
+                form::note(ui, "Laatste 50 taken van deze sessie; alleen wachtrij/onderbroken overdracht kunnen worden bewaard, geen volledige audittrail.");
+                if self.history.is_empty() {
+                    form::note(ui, "Nog niets uitgevoerd.");
+                }
+                egui::ScrollArea::vertical().id_salt("task-history").max_height(300.0).show(ui, |ui| {
+                    for (index, (heading, details)) in self.history.iter().enumerate() {
+                        ui.push_id(index, |ui| { ui.collapsing(heading, |ui| { ui.label(details); }); });
                     }
                 });
-            }
-            if let Some(index) = remove { let old = self.queue.remove(index).unwrap(); if !self.save_queue() { self.queue.insert(index, old); } self.queue_reviewed = false; }
-            if ui.button("Opslag opnieuw proberen").clicked() { self.persist(); }
-            ui.separator();
-            ui.label("Laatste 50 taken van deze sessie; alleen wachtrij/onderbroken overdracht kunnen worden bewaard, geen volledige audittrail.");
-            egui::ScrollArea::vertical().id_salt("task-history").max_height(300.0).show(ui, |ui| {
-                for (index, (heading, details)) in self.history.iter().enumerate() {
-                    ui.push_id(index, |ui| { ui.collapsing(heading, |ui| { ui.label(details); }); });
-                }
             });
         });
         self.tasks_open = open;
@@ -1854,18 +1876,27 @@ impl App {
         let mut navigate = None;
         if let Some(report) = &mut self.report {
             let mut open = true;
-            egui::Window::new("Resultaat / wijzigingsplan").open(&mut open).default_size([850.0, 550.0]).show(context, |ui| {
+            form::window(context, "Resultaat").id(egui::Id::new("report")).open(&mut open).default_size([850.0, 550.0]).show(context, |ui| {
                 let is_sync = matches!(report.follow_up.as_deref(), Some(Work::Sync(_)));
                 let can_apply = if let Some(Work::Sync(plan)) = report.follow_up.as_deref_mut() { toolbox::show_sync_plan(ui, plan) } else { true };
-                if report.follow_up.is_some() && ui.add_enabled(can_apply, egui::Button::new("Dit plan toepassen…")).clicked() { follow_up = report.follow_up.take(); }
-                if !is_sync { egui::ScrollArea::vertical().max_height(350.0).show(ui, |ui| {
-                    ui.add(egui::TextEdit::multiline(&mut report.text.as_str()).code_editor().desired_width(f32::INFINITY));
-                }); }
-                if !report.paths.is_empty() {
-                    ui.label("Klik op een resultaat om de locatie te openen (geen bestand uitvoeren).");
-                    egui::ScrollArea::vertical().id_salt("results").max_height(250.0).show_rows(ui, 22.0, report.paths.len(), |ui, range| {
-                        for index in range { let path = &report.paths[index]; if ui.link(path.display().to_string()).clicked() { navigate = Some(path.clone()); } }
+                if !is_sync {
+                    egui::Frame::new().fill(ui.visuals().extreme_bg_color).corner_radius(8).inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                        egui::ScrollArea::vertical().max_height(350.0).show(ui, |ui| {
+                            ui.add(egui::TextEdit::multiline(&mut report.text.as_str()).code_editor().frame(false).desired_width(f32::INFINITY));
+                        });
                     });
+                }
+                if !report.paths.is_empty() {
+                    form::section(ui, "Gevonden", |ui| {
+                        form::note(ui, "Klik op een resultaat om de locatie te openen (geen bestand uitvoeren).");
+                        egui::ScrollArea::vertical().id_salt("results").max_height(250.0).show_rows(ui, 22.0, report.paths.len(), |ui, range| {
+                            for index in range { let path = &report.paths[index]; if ui.link(form::short_path(path)).on_hover_text(path.display().to_string()).clicked() { navigate = Some(path.clone()); } }
+                        });
+                    });
+                }
+                if report.follow_up.is_some() {
+                    ui.add_space(8.0);
+                    if form::actions(ui, |ui| form::primary(ui, "Dit plan toepassen…", can_apply, false)).clicked() { follow_up = report.follow_up.take(); }
                 }
             });
             if !open {

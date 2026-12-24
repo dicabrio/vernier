@@ -28,8 +28,11 @@ pub fn short_path(path: &Path) -> String {
 pub fn section<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     let v = ui.visuals().clone();
     ui.add_space(6.0);
-    ui.label(RichText::new(title).small().strong().color(v.weak_text_color()));
-    ui.add_space(2.0);
+    // An empty title: the card needs no heading of its own (e.g. the page title already says it).
+    if !title.is_empty() {
+        ui.label(RichText::new(title).small().strong().color(v.weak_text_color()));
+        ui.add_space(2.0);
+    }
     egui::Frame::new()
         .fill(v.faint_bg_color)
         .stroke(Stroke::new(1.0_f32, v.window_stroke.color))
@@ -107,29 +110,37 @@ fn boxed(ui: &mut Ui, icon: &str, color: Color32, text: &str) {
 }
 
 /// Pill-style choice between a few options; true when the user picked another one.
+/// The buttons go straight into the caller's row (no nested frame), so they centre on its label.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
+    if !ui.layout().main_dir().is_horizontal() {
+        return ui.horizontal(|ui| segmented(ui, value, options)).inner;
+    }
     let v = ui.visuals().clone();
     let mut changed = false;
-    egui::Frame::new().fill(v.extreme_bg_color).corner_radius(8).inner_margin(Margin::same(3)).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for (option, label) in options {
-                let on = *value == *option;
-                let text = RichText::new(*label).color(if on { Color32::WHITE } else { v.text_color() });
-                let button = egui::Button::new(text)
-                    .fill(if on { v.selection.stroke.color } else { Color32::TRANSPARENT })
-                    .stroke(Stroke::NONE)
-                    .corner_radius(6)
-                    .min_size(egui::vec2(0.0, 24.0));
-                let response = ui.add(button);
-                response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, *label));
-                if response.clicked() && !on {
-                    *value = *option;
-                    changed = true;
-                }
-            }
-        });
-    });
+    let background = ui.painter().add(egui::Shape::Noop);
+    let spacing = ui.spacing().item_spacing.x;
+    ui.spacing_mut().item_spacing.x = 2.0;
+    let mut rect = egui::Rect::NOTHING;
+    ui.add_space(3.0);
+    for (option, label) in options {
+        let on = *value == *option;
+        let text = RichText::new(*label).color(if on { Color32::WHITE } else { v.text_color() });
+        let button = egui::Button::new(text)
+            .fill(if on { v.selection.stroke.color } else { Color32::TRANSPARENT })
+            .stroke(Stroke::NONE)
+            .corner_radius(6)
+            .min_size(egui::vec2(0.0, 24.0));
+        let response = ui.add(button);
+        rect = rect.union(response.rect);
+        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, *label));
+        if response.clicked() && !on {
+            *value = *option;
+            changed = true;
+        }
+    }
+    ui.add_space(3.0);
+    ui.spacing_mut().item_spacing.x = spacing;
+    ui.painter().set(background, egui::epaint::RectShape::filled(rect.expand(3.0), 8, v.extreme_bg_color));
     changed
 }
 
