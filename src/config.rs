@@ -166,6 +166,9 @@ pub struct Config {
     pub log: bool,
     pub log_file: PathBuf,
     pub confirm_exit: bool,
+    pub check_updates: bool,
+    /// Unix time of the last automatic update check.
+    pub update_checked: u64,
     pub save_window: bool,
     pub window: Option<[f32; 4]>,
     pub sync_change_dir: bool,
@@ -286,6 +289,8 @@ impl Default for Config {
             log: false,
             log_file: PathBuf::new(),
             confirm_exit: false,
+            check_updates: true,
+            update_checked: 0,
             save_window: true,
             window: None,
             sync_change_dir: false,

@@ -108,6 +108,7 @@ pub struct State {
     pub viewer_find: String,
     pub viewer_encoding: Option<crate::encoding::Encoding>,
     pub title: String,
+    pub update: crate::update::Update,
 }
 
 impl Default for State {
@@ -143,6 +144,7 @@ impl Default for State {
             viewer_find: String::new(),
             viewer_encoding: None,
             title: String::new(),
+            update: Default::default(),
         }
     }
 }
@@ -1188,7 +1190,7 @@ impl App {
             Op::Homepage => {
                 let _ = system::open(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/README.md")));
             }
-            Op::CheckUpdates => self.text_window("Updates", format!("Vernier {} — er is geen updatekanaal; nieuwe versies bouw je met build-app.sh.", env!("CARGO_PKG_VERSION"))),
+            Op::CheckUpdates => self.check_updates(context),
             Op::About => self.text_window("Over Vernier", format!("Vernier {}\nZelfstandige tweepaneels-bestandsbeheerder voor macOS, geïnspireerd op Total Commander 11.58.\nGeen Total Commander-code; onafhankelijke Rust-implementatie.", env!("CARGO_PKG_VERSION"))),
             Op::Exit => context.send_viewport_cmd(egui::ViewportCommand::Close),
             Op::Minimize => context.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),

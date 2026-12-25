@@ -1,4 +1,4 @@
-# Vernier 0.44 — implementatie- en verificatiematrix
+# Vernier 0.45 — implementatie- en verificatiematrix
 
 Dit document onderscheidt een werkend bouwblok van volledige Total Commander-pariteit. Alle opdrachten uit TOTALCMD.INC (TC 11.58) zijn gekoppeld; gedrag is een onafhankelijke macOS-implementatie en niet overal identiek aan Windows-TC (zie de grenzen per rij).
 
@@ -64,6 +64,7 @@ Dit document onderscheidt een werkend bouwblok van volledige Total Commander-par
 | Klembord | Bestanden knippen/kopiëren/plakken via NSPasteboard (Finder-compatibel), namen/paden/details kopiëren | Knippen is intern: plakken van exact dezelfde set verplaatst, anders kopiëren |
 | Bestandsopdrachten | Attributen (rechten, verborgen, geschermd, datum, eigenaar; ook TC-syntax), symlink/Finder-alias, splitsen/samenvoegen (.CRC), MIME/UUE/XXE coderen/decoderen, controlesommen CRC32/MD5/SHA1/SHA256/SHA512/BLAKE3 maken en controleren, archieftest, uitpakken, inpakken (+verplaatsen), afdrukken (lp) | Elke wijziging via bevestiging; verwijderen alleen naar prullenmand |
 | Systeem en netwerk | Volumes (lijst, info, hernoemen, ontkoppelen, uitwerpen), server verbinden/ontkoppelen, map delen (sharing, admin), lsof, systeeminfo, versie-info, eigenschappen, delen via AirDrop/Mail/Berichten | Admin-acties via macOS-wachtwoorddialoog |
+| Updatemelding | Dagelijkse controle van de nieuwste GitHub Release (uit te zetten), balk met downloadknop, handmatig via `cm_CheckForUpdates` | Versievergelijking, onverwachte antwoorden, stille automatische fouten en de balk getest; live controle is een genegeerde test. Geen automatische download/installatie |
 | Configuratie | 27 instellingenpagina's (indeling, kleuren, kolommen, weergavemodi, viewer/editor/diff extern, sneltoetsen, knoppen, startmenu, koppelingen, negeerlijst, log, geschiedenis, inpakker …), opgeslagen in het bestaande instellingenbestand | Oude instellingen blijven laden (serde-standaardwaarden) |
 | Viewer | Zoeken, keuze tekstcodering (UTF-8/16, Latin-1, Windows-1252, CP437/850, Mac Roman; geldt ook voor volgende bestanden), meerdere bestanden (cm_ListMulti: vorige/volgende), externe viewer/editor/diff, koppelingen per masker | Grote of niet-passende archieven vallen terug op de tekst-/hexviewer |
 | FTP-extra's | Verborgen bestanden, ASCII/binair/auto, hervatten, downloadlijst | Loopback-FTPS-test |

@@ -1,4 +1,4 @@
-# Vernier 0.44 — macOS-bestandsbeheerder in Rust
+# Vernier 0.45 — macOS-bestandsbeheerder in Rust
 
 Vernier is een zelfstandige tweepaneels-bestandsbeheerder voor Apple Silicon, geïnspireerd op Total Commander. De kernfuncties zijn onafhankelijk geïmplementeerd; dit is **geen volledige Total Commander-port** en de volledige uitbreidingslijst is nog niet afgewerkt. Exacte mogelijkheden, testdekking en beperkingen staan in [FEATURES.md](FEATURES.md).
 
@@ -54,6 +54,8 @@ Op een Mac-toetsenbord kunnen F-toetsen **Fn** vereisen. Ctrl is de fysieke Cont
 **Mapladen:** inventarisatie loopt op de achtergrond. Je kunt naar een andere map navigeren terwijl een scan wacht; oude resultaten en selecties worden niet gebruikt. Bestandsacties blijven geblokkeerd totdat de benodigde panelen succesvol geladen zijn. Maximaal twee scans per paneel: als beide OS-aanroepen blokkeren, wacht verdere navigatie op een vrij slot. Toegang tot beschermde mappen moet je zelf in macOS toestaan; Vernier omzeilt dat niet.
 
 **Tabs:** gebruik `+` naast de tabs, klik op de tabnaam of sluit een tab met ⌘W, middelklik of rechtsklik → Tab sluiten. Maximaal 32 per paneel. Favorieten staan onder ☰ → Favorieten en achter de ster in elk paneel. Het pad bewerk je via het potloodicoon (of cm_EditPath).
+
+**Updates:** Vernier vraagt hooguit één keer per dag bij GitHub (`api.github.com`) het nieuwste versienummer op en toont een balk als er een nieuwere versie is. Er wordt niets automatisch gedownload of geïnstalleerd; zonder internet blijft het stil. Uitzetten of direct controleren: Configuratie → Bediening → Updates, of `cm_CheckForUpdates`.
 
 ## Kopiëren, verplaatsen en prullenmand
 
@@ -599,6 +601,7 @@ Dit vereist een al aanwezige Developer ID Application-identiteit en een reeds in
 - `sandbox.rs` / `tests/plugin_cli.rs`: beperkte pluginuitvoering en echte executable-integratietest.
 - `work.rs`: gereedschapstaken en resultaten.
 - `toolbox.rs`: gereedschappenvenster.
+- `update.rs`: dagelijkse updatemelding via de nieuwste GitHub Release.
 - `settings.rs`: atomische JSON-opslag.
 
 ## Relatie tot de REA-analyse

@@ -1185,6 +1185,13 @@ impl App {
                                 ui.checkbox(&mut c.sync_change_dir, "Synchroon van map wisselen");
                                 ui.checkbox(&mut c.select_folders, "Groepselectie ook voor mappen");
                             });
+                            form::section(ui, "Updates", |ui| {
+                                ui.checkbox(&mut c.check_updates, "Dagelijks controleren op een nieuwe versie");
+                                form::note(ui, "Vraagt bij GitHub het nieuwste versienummer op; GitHub ziet daarbij je IP-adres. Er wordt niets gedownload of geïnstalleerd.");
+                                if ui.button("Nu controleren").clicked() {
+                                    run = Some("cm_CheckForUpdates".into());
+                                }
+                            });
                         }
                         Page::Viewer => {
                             form::section(ui, "Externe programma's", |ui| {

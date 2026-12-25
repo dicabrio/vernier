@@ -44,6 +44,7 @@ mod tar_archive;
 mod toolbox;
 mod tools;
 mod tree;
+mod update;
 mod work;
 
 use eframe::egui;
@@ -1101,10 +1102,12 @@ impl App {
         }
         self.poll(context);
         self.tick(context);
+        self.update_tick(context);
         self.external_drops(context);
         self.pump_queue(context);
         self.shortcuts(context);
         self.tc_top(context);
+        self.update_bar(context);
         let directory = &self.panels[self.active].directory;
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let parent = directory.parent().map(|p| match p.strip_prefix(&home) {
@@ -2141,6 +2144,7 @@ fn main() -> eframe::Result {
                         app.connections = settings.connections;
                         app.tc.config = settings.config;
                         app.settings_path = Some(path);
+                        app.tc.update.automatic = true;
                     }
                     Err(error) => app.status = error.to_string(),
                 }
@@ -2354,8 +2358,8 @@ mod tests {
         let mut ran = 0;
         for (name, _, _) in commands::catalog() {
             let Some(op) = commands::parse(name) else { continue };
-            // Skip commands that open other apps or write the system clipboard.
-            if matches!(op, Op::ExecuteDos | Op::Associate | Op::Homepage | Op::Open(Special::Settings | Special::Printers) | Op::CutToClipboard | Op::CopyToClipboard | Op::Exit | Op::Minimize | Op::Maximize | Op::Paste | Op::LoadSelectionFromClip) {
+            // Skip commands that open other apps, use the internet or write the system clipboard.
+            if matches!(op, Op::ExecuteDos | Op::Associate | Op::Homepage | Op::CheckUpdates | Op::Open(Special::Settings | Special::Printers) | Op::CutToClipboard | Op::CopyToClipboard | Op::Exit | Op::Minimize | Op::Maximize | Op::Paste | Op::LoadSelectionFromClip) {
                 continue;
             }
             let mut app = ready_app(temp.path().into());
