@@ -1,4 +1,4 @@
-# Vernier 0.43 — macOS-bestandsbeheerder in Rust
+# Vernier 0.44 — macOS-bestandsbeheerder in Rust
 
 Vernier is een zelfstandige tweepaneels-bestandsbeheerder voor Apple Silicon, geïnspireerd op Total Commander. De kernfuncties zijn onafhankelijk geïmplementeerd; dit is **geen volledige Total Commander-port** en de volledige uitbreidingslijst is nog niet afgewerkt. Exacte mogelijkheden, testdekking en beperkingen staan in [FEATURES.md](FEATURES.md).
 
@@ -19,7 +19,7 @@ Lokaal/ad-hoc ondertekend, niet genotariseerd voor distributie; niets is in `/Ap
 | Wissel paneel | Tab / Shift+Tab |
 | Cursor verplaatsen | ↑ / ↓ |
 | Map openen of bestand bekijken | Enter / dubbelklik |
-| Bovenliggende map | Backspace |
+| Bovenliggende map | Backspace / Enter of dubbelklik op `..` bovenaan de lijst |
 | Meerdere items kiezen | Cmd+klik; Shift+klik voor bereik |
 | Alle zichtbare gewone bestanden/mappen kiezen | Cmd+A |
 | Markeer huidig item | Spatie |

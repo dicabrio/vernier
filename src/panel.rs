@@ -529,6 +529,8 @@ pub struct Panel {
     entries: Vec<Entry>,
     entries_gen: u64,
     selected: Option<usize>,
+    /// Cursor on the ".." row; only counts while `selected` is None.
+    at_parent: bool,
     marked: BTreeSet<PathBuf>,
     marked_gen: u64,
     tabs: Vec<Tab>,
@@ -591,6 +593,7 @@ impl Panel {
             entries: vec![],
             entries_gen: 0,
             selected: None,
+            at_parent: false,
             marked: BTreeSet::new(),
             marked_gen: 0,
             tabs: vec![Tab::new(directory.clone())],
@@ -704,6 +707,7 @@ impl Panel {
                 None
             };
             self.restore_cursor = None;
+            self.at_parent = false;
         }
         self.keep_marks = keep;
         self.directory = directory.clone();
@@ -1537,15 +1541,38 @@ impl Panel {
         self.select_by(if down { 1 } else { -1 });
     }
 
+    /// Where the ".." row leads; None when the row is not shown.
+    fn parent_target(&self) -> Option<PathBuf> {
+        if self.view == View::Tree {
+            None
+        } else if self.branch || self.list_title.is_some() {
+            // From a branch or list view, parent() returns to the folder itself.
+            Some(self.directory.clone())
+        } else {
+            self.directory.parent().map(Path::to_path_buf)
+        }
+    }
+
+    fn on_parent_row(&self) -> bool {
+        self.at_parent && self.selected.is_none() && self.parent_target().is_some()
+    }
+
     pub fn select_by(&mut self, delta: isize) {
         let visible = self.visible();
         if visible.is_empty() {
             self.selected = None;
+            self.at_parent = true;
             return;
         }
         let position = self
             .selected
             .and_then(|index| visible.iter().position(|item| *item == index));
+        if delta < 0 && self.parent_target().is_some() && (self.on_parent_row() || position.is_some_and(|p| (p as isize) < -delta)) {
+            self.selected = None;
+            self.at_parent = true;
+            return;
+        }
+        self.at_parent = false;
         let next = match position {
             Some(position) => (position as isize + delta).clamp(0, visible.len() as isize - 1) as usize,
             None if delta > 0 => 0,
@@ -1616,6 +1643,10 @@ impl Panel {
 
     /// Returns a regular file to preview, never an executable to launch.
     pub fn activate(&mut self) -> Option<PathBuf> {
+        if self.on_parent_row() {
+            self.parent();
+            return None;
+        }
         let entry = self.selected_entry()?;
         let path = entry.path.clone();
         if entry.directory {
@@ -2128,6 +2159,9 @@ impl Panel {
             ui.colored_label(ui.visuals().error_fg_color, &self.error);
         }
         let visible = self.visible();
+        if self.selected.is_some() {
+            self.at_parent = false;
+        }
         if self.selected.is_some_and(|index| !visible.contains(&index)) {
             self.selected = None;
         }
@@ -2181,6 +2215,45 @@ impl Panel {
         event
     }
 
+    /// Fixed ".." row above the list; not an entry, so it can never be marked, copied or deleted.
+    /// Returns true after navigating: `visible` is stale then and must not be drawn.
+    fn parent_row(&mut self, ui: &mut egui::Ui, active: &mut usize, id: usize, event: &mut PanelEvent) -> bool {
+        let Some(target) = self.parent_target() else { return false };
+        let height = ui.text_style_height(&egui::TextStyle::Button).max(24.0);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+        let response = ui
+            .interact(rect, ui.id().with("parent-row"), egui::Sense::click_and_drag())
+            .on_hover_text(format!("Bovenliggende map (dubbelklik, Enter of Backspace)\n{}", target.display()));
+        let selected = self.on_parent_row();
+        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, "Bovenliggende map"));
+        let visuals = ui.visuals().clone();
+        let painter = ui.painter_at(rect);
+        if selected {
+            painter.rect_filled(rect, 4.0, if *active == id { visuals.selection.bg_fill } else { visuals.widgets.active.weak_bg_fill });
+        } else if response.hovered() {
+            painter.rect_filled(rect, 4.0, visuals.widgets.inactive.weak_bg_fill);
+        }
+        let mut x = rect.left() + 8.0;
+        if self.look.icons {
+            paint_icon(&painter, egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), egui::vec2(16.0, 16.0)), true, false, &visuals, false);
+            x += 22.0;
+        }
+        painter.text(egui::pos2(x, rect.center().y), egui::Align2::LEFT_CENTER, "..", egui::TextStyle::Button.resolve(ui.style()), visuals.text_color());
+        if response.clicked() {
+            self.selected = None;
+            self.at_parent = true;
+            *active = id;
+        }
+        if let Some(payload) = response.dnd_release_payload::<DragPayload>() {
+            event.drop = Some((payload.paths.clone(), target));
+        }
+        if response.double_clicked() {
+            self.parent();
+            return true;
+        }
+        false
+    }
+
     fn show_full(&mut self, ui: &mut egui::Ui, visible: &[usize], active: &mut usize, id: usize, event: &mut PanelEvent) {
         let columns = self.column_set();
         let total = ui.available_width();
@@ -2222,12 +2295,14 @@ impl Panel {
                 }
             }
         }
+        if self.parent_row(ui, active, id, event) {
+            return;
+        }
         let row_height = ui.text_style_height(&egui::TextStyle::Button).max(24.0);
-        let spacing = ui.spacing().item_spacing.y;
         let mut scroll = egui::ScrollArea::vertical().id_salt("files").auto_shrink([false, false]);
         if self.scroll_to_selection {
             if let Some(position) = self.selected.and_then(|index| visible.iter().position(|i| *i == index)) {
-                scroll = scroll.vertical_scroll_offset(position as f32 * (row_height + spacing));
+                scroll = scroll.vertical_scroll_offset(reveal_offset(ui, "files", position, visible.len(), row_height));
             }
             self.scroll_to_selection = false;
         }
@@ -2240,6 +2315,9 @@ impl Panel {
     }
 
     fn show_brief(&mut self, ui: &mut egui::Ui, visible: &[usize], active: &mut usize, id: usize, event: &mut PanelEvent) {
+        if self.parent_row(ui, active, id, event) {
+            return;
+        }
         let row_height = ui.text_style_height(&egui::TextStyle::Button).max(20.0);
         let cell = 220.0f32;
         let per_row = ((ui.available_width() / cell).floor() as usize).max(1);
@@ -2248,7 +2326,7 @@ impl Panel {
         let mut scroll = egui::ScrollArea::vertical().id_salt("files-brief").auto_shrink([false, false]);
         if self.scroll_to_selection {
             if let Some(position) = self.selected.and_then(|index| visible.iter().position(|i| *i == index)) {
-                scroll = scroll.vertical_scroll_offset((position / per_row) as f32 * (row_height + ui.spacing().item_spacing.y));
+                scroll = scroll.vertical_scroll_offset(reveal_offset(ui, "files-brief", position / per_row, rows, row_height));
             }
             self.scroll_to_selection = false;
         }
@@ -2268,6 +2346,9 @@ impl Panel {
     }
 
     fn show_thumbs(&mut self, ui: &mut egui::Ui, visible: &[usize], active: &mut usize, id: usize, event: &mut PanelEvent) {
+        if self.parent_row(ui, active, id, event) {
+            return;
+        }
         let size = self.look.thumb_size.max(24.0);
         let label = ui.text_style_height(&egui::TextStyle::Small) + 4.0;
         let tile = egui::vec2(size + 12.0, size + label + 8.0);
@@ -2313,6 +2394,16 @@ impl Panel {
 pub struct DragPayload {
     pub from: usize,
     pub paths: Vec<PathBuf>,
+}
+
+/// Smallest scroll that shows `row`. Clamped here: egui only clamps after drawing, which flickers.
+fn reveal_offset(ui: &egui::Ui, salt: &str, row: usize, rows: usize, height: f32) -> f32 {
+    let id = ui.make_persistent_id(egui::Id::new(salt));
+    let current = egui::scroll_area::State::load(ui.ctx(), id).map_or(0.0, |state| state.offset.y);
+    let (view, spacing) = (ui.available_height(), ui.spacing().item_spacing.y);
+    let top = row as f32 * (height + spacing);
+    let end = rows as f32 * (height + spacing) - spacing;
+    current.max(top + height - view).min(top).min(end - view).max(0.0)
 }
 
 pub fn is_image(name: &str) -> bool {
@@ -2487,6 +2578,143 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn double_click_on_parent_row_goes_up_in_every_list_view() {
+        fn frame(context: &egui::Context, panel: &mut Panel, time: f64, events: Vec<egui::Event>) -> Option<egui::Pos2> {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let output = context.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    panel.show(ui, 0, &mut 0, &mut false);
+                });
+            });
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(text) if text.galley.text() == ".." => Some(text.pos + text.galley.size() / 2.0),
+                _ => None,
+            })
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let top = temp.path().canonicalize().unwrap();
+        let child = top.join("sub");
+        fs::create_dir(&child).unwrap();
+        fs::write(child.join("a.txt"), "x").unwrap();
+        for view in [View::Full, View::Brief, View::Thumbs] {
+            let mut panel = Panel::new(child.clone());
+            panel.wait();
+            panel.view = view;
+            let context = egui::Context::default();
+            frame(&context, &mut panel, 0.0, vec![]);
+            let pos = frame(&context, &mut panel, 0.1, vec![]).expect(".. row is drawn");
+            assert!(panel.selected_paths().is_empty());
+            for (step, pressed) in [true, false, true, false].into_iter().enumerate() {
+                assert_eq!(panel.directory, child, "a single click must not navigate");
+                let button = egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                frame(&context, &mut panel, 0.2 + step as f64 * 0.05, vec![egui::Event::PointerMoved(pos), button]);
+            }
+            assert_eq!(panel.directory, top);
+            panel.wait();
+            assert_eq!(panel.cursor_path(), Some(child.clone()));
+        }
+        let mut root = Panel::new(PathBuf::from("/"));
+        root.wait();
+        assert!(frame(&egui::Context::default(), &mut root, 0.0, vec![]).is_none());
+    }
+
+    #[test]
+    fn cursor_steps_never_draw_a_shifted_frame() {
+        fn rows(context: &egui::Context, panel: &mut Panel) -> Vec<(String, f32)> {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0))),
+                ..Default::default()
+            };
+            let output = context.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    panel.show(ui, 0, &mut 0, &mut false);
+                });
+            });
+            let texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(text) if text.galley.text().starts_with("rij-") && shape.clip_rect.contains(text.pos) => Some((text.galley.text().to_string(), text.pos.y)),
+                _ => None,
+            });
+            texts.collect()
+        }
+        for (view, count) in [(View::Full, 5), (View::Full, 60), (View::Brief, 5), (View::Brief, 200)] {
+            let temp = tempfile::tempdir().unwrap();
+            for n in 0..count {
+                fs::write(temp.path().join(format!("rij-{n:03}")), "x").unwrap();
+            }
+            let mut panel = Panel::new(temp.path().to_path_buf());
+            panel.wait();
+            panel.view = view;
+            let context = egui::Context::default();
+            rows(&context, &mut panel);
+            let mut before = rows(&context, &mut panel);
+            for down in std::iter::repeat_n(true, count).chain(std::iter::repeat_n(false, count - 1)) {
+                panel.select_step(down);
+                let first = rows(&context, &mut panel);
+                assert_eq!(first, rows(&context, &mut panel), "the first frame after a step is already final");
+                let cursor = panel.cursor_entry().unwrap().name.clone();
+                assert!(first.iter().any(|(name, _)| *name == cursor), "{cursor} is in view");
+                if before.iter().skip(1).rev().skip(1).any(|(name, _)| *name == cursor) && count == 5 {
+                    assert_eq!(first, before, "a visible cursor does not scroll the list");
+                }
+                before = first;
+            }
+        }
+    }
+
+    #[test]
+    fn arrow_keys_reach_parent_row_and_enter_goes_up() {
+        let temp = tempfile::tempdir().unwrap();
+        let top = temp.path().canonicalize().unwrap();
+        let child = top.join("sub");
+        fs::create_dir(&child).unwrap();
+        fs::write(child.join("a.txt"), "x").unwrap();
+        fs::write(child.join("b.txt"), "x").unwrap();
+        let mut panel = Panel::new(child.clone());
+        panel.wait();
+        panel.select_step(true);
+        assert_eq!(panel.cursor_path(), Some(child.join("a.txt")));
+        panel.select_step(false);
+        panel.select_step(false);
+        assert!(panel.on_parent_row(), "stays on .. instead of wrapping");
+        panel.toggle_mark();
+        assert!(panel.selected_paths().is_empty(), ".. can never be a file operation source");
+        panel.reload_keep();
+        panel.wait();
+        assert!(panel.on_parent_row(), "a refresh keeps the cursor");
+        panel.select_step(true);
+        assert_eq!(panel.cursor_path(), Some(child.join("a.txt")));
+        panel.select_step(false);
+        assert!(panel.activate().is_none());
+        panel.wait();
+        assert_eq!(panel.directory, top);
+        assert_eq!(panel.cursor_path(), Some(child.clone()));
+        assert!(!panel.on_parent_row());
+        // An empty folder has only the ".." row.
+        let empty = child.join("leeg");
+        fs::create_dir(&empty).unwrap();
+        panel.navigate(empty);
+        panel.wait();
+        panel.select_step(true);
+        panel.activate();
+        panel.wait();
+        assert_eq!(panel.directory, child);
+        // No row in "/" and in the tree view.
+        let mut root = Panel::new(PathBuf::from("/"));
+        root.wait();
+        root.select_step(true);
+        root.select_step(false);
+        assert!(root.cursor_path().is_some());
+        panel.view = View::Tree;
+        panel.select_step(false);
+        assert!(!panel.on_parent_row() && panel.cursor_path().is_some());
     }
 
     #[test]

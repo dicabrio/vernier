@@ -1,6 +1,6 @@
 [package]
 name = "vernier"
-version = "0.43.0"
+version = "0.44.0"
 edition = "2024"
 rust-version = "1.93"
 description = "Independent two-pane macOS file manager"
